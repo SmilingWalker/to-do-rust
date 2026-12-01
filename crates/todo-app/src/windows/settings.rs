@@ -8,7 +8,7 @@ use todo_core::settings::{Layer, Settings, Theme};
 use crate::{
     components::{Icon, Switch},
     state::App,
-    windows::{self, remember_position, use_key_forwarding, Kind},
+    windows::{self, clock::CityPicker, remember_position, use_key_forwarding, Kind},
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -164,6 +164,26 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                 }
 
+                section { h2 { "天气时钟" }
+                    p { class: "status", "桌面上常驻的时钟：日期、农历，和所选城市的实时天气与一周预报。天气来自 Met.no 和 wttr.in，不需要注册；每半小时更新一次，只在这个小部件显示时联网。" }
+                    Row { title: "显示天气时钟", hint: String::new(),
+                        Switch { on: settings.widgets.clock.enabled, onchange: Callback::new(move |on| app.set_clock_shown(on)) }
+                    }
+                    Row { title: "层级", hint: String::new(),
+                        { layer_choice(&app,  settings.widgets.clock.layer,  |settings, layer| settings.widgets.clock.layer = layer) }
+                    }
+                    Row { title: "透明度", hint: String::new(),
+                        input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
+                            value: "{(settings.widgets.clock.opacity * 100.0) as u32}",
+                            oninput: move |evt| change(&app, |settings| settings.widgets.clock.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
+                        }
+                    }
+                    div { class: "field",
+                        label { "城市" }
+                        CityPicker { app, onpicked: Callback::new(|_| {}) }
+                    }
+                }
+
                 section { h2 { "数据" }
                     Row { title: "数据目录", hint: data_dir.clone(),
                         div { class: "inline",
@@ -229,7 +249,7 @@ pub fn SettingsWindow(app: App) -> Element {
                 }
 
                 section { h2 { "关于" }
-                    p { class: "status", "待办清单 {VERSION} · 按天规划的桌面待办：浮窗、月总览、便签、番茄钟与 WebDAV 同步。数据保存在本机。" }
+                    p { class: "status", "待办清单 {VERSION} · 按天规划的桌面待办：浮窗、月总览、便签、天气时钟、番茄钟与 WebDAV 同步。数据保存在本机。" }
                 }
                 if !status.read().is_empty() { p { class: "status", "{status.read().clone()}" } }
             }

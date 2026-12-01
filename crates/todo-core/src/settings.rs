@@ -161,22 +161,13 @@ impl Default for WebDavSettings {
     }
 }
 
-/// The weather widget: whether to show it, and for which place.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Which place the clock widget reports the weather for. Whether the widget is
+/// shown is `widgets.clock.enabled`, like the other widgets.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WeatherSettings {
-    pub enabled: bool,
     /// `None` until the user picks a city.
     pub place: Option<crate::weather::Place>,
-}
-
-impl Default for WeatherSettings {
-    fn default() -> Self {
-        WeatherSettings {
-            enabled: false,
-            place: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

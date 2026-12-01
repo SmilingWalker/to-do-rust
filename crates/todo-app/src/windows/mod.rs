@@ -2,6 +2,7 @@
 //! remembering where the user put them.
 
 pub mod calendar;
+pub mod clock;
 pub mod float;
 pub mod notes;
 pub mod overview;
@@ -37,6 +38,8 @@ pub enum Kind {
     Settings,
     Notes,
     Calendar,
+    /// The clock with the weather forecast.
+    Clock,
     QuickAdd,
     Toast,
 }
@@ -49,6 +52,7 @@ impl Kind {
             Kind::Settings,
             Kind::Notes,
             Kind::Calendar,
+            Kind::Clock,
             Kind::QuickAdd,
             Kind::Toast,
         ]
@@ -63,6 +67,7 @@ impl Kind {
             Kind::Settings => "settings",
             Kind::Notes => "notes",
             Kind::Calendar => "calendar",
+            Kind::Clock => "clock",
             Kind::QuickAdd => "quick-add",
             Kind::Toast => "toast",
         }
@@ -75,6 +80,7 @@ impl Kind {
             Kind::Settings => "设置",
             Kind::Notes => "便签",
             Kind::Calendar => "桌面日历",
+            Kind::Clock => "天气时钟",
             Kind::QuickAdd => "快速添加",
             Kind::Toast => "通知",
         }
@@ -84,14 +90,19 @@ impl Kind {
     fn is_widget(self) -> bool {
         matches!(
             self,
-            Kind::Float | Kind::Notes | Kind::Calendar | Kind::QuickAdd | Kind::Toast
+            Kind::Float | Kind::Notes | Kind::Calendar | Kind::Clock | Kind::QuickAdd | Kind::Toast
         )
     }
 
     fn is_resizable(self) -> bool {
         matches!(
             self,
-            Kind::Float | Kind::Notes | Kind::Calendar | Kind::Overview | Kind::Settings
+            Kind::Float
+                | Kind::Notes
+                | Kind::Calendar
+                | Kind::Clock
+                | Kind::Overview
+                | Kind::Settings
         )
     }
 
@@ -107,6 +118,7 @@ impl Kind {
             Kind::Float => Some(widgets.float.layer),
             Kind::Notes => Some(widgets.notes.layer),
             Kind::Calendar => Some(widgets.calendar.layer),
+            Kind::Clock => Some(widgets.clock.layer),
             _ => None,
         }
     }
@@ -117,6 +129,7 @@ impl Kind {
             Kind::Float => (widgets.float.width, widgets.float.height),
             Kind::Notes => (widgets.notes.width, widgets.notes.height),
             Kind::Calendar => (widgets.calendar.width, widgets.calendar.height),
+            Kind::Clock => (widgets.clock.width, widgets.clock.height),
             Kind::Overview => (960.0, 700.0),
             Kind::Settings => (680.0, 640.0),
             Kind::QuickAdd => (420.0, 92.0),
@@ -442,6 +455,7 @@ pub fn WindowRoot(app: App, kind: Kind) -> Element {
             Kind::Settings => rsx! { settings::SettingsWindow { app } },
             Kind::Notes => rsx! { notes::NotesWindow { app } },
             Kind::Calendar => rsx! { calendar::CalendarWindow { app } },
+            Kind::Clock => rsx! { clock::ClockWindow { app } },
             Kind::QuickAdd => rsx! { quick_add::QuickAddWindow { app } },
             Kind::Toast => rsx! { toast::ToastWindow { app } },
         }

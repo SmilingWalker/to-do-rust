@@ -60,8 +60,12 @@ pub fn root() -> Element {
     provide_context(app);
     // Widgets the user keeps on the desktop are there from the start.
     use_hook(|| {
-        if app.settings.peek().widgets.float.enabled {
+        let widgets = app.settings.peek().widgets.clone();
+        if widgets.float.enabled {
             windows::show(&app, windows::Kind::Float);
+        }
+        if widgets.clock.enabled {
+            windows::show(&app, windows::Kind::Clock);
         }
     });
 
@@ -581,6 +585,7 @@ fn MainMenu(app: App) -> Element {
             MenuEntry { icon: "note", label: "便签", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Notes); } }
             MenuEntry { icon: "float", label: "迷你浮窗", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Float); } }
             MenuEntry { icon: "calendar", label: "桌面日历", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Calendar); } }
+            MenuEntry { icon: "clock", label: "天气时钟", hint: "", onclick: move |_| { app.close_panel(); app.toggle_clock(); } }
             div { class: "menu-sep" }
             MenuEntry { icon: "import", label: "从剪贴板导入", hint: "每行一条", onclick: move |_| { app.close_panel(); app.ui.write().panel = Some(Panel::Import); } }
             MenuEntry { icon: "export", label: "导出本月…", hint: "", onclick: move |_| {

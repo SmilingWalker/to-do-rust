@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use todo_core::{
     settings::Settings,
     store::{DailyOptions, TodoInput},
+    weather::{self, Place, Weather, WeatherError},
     webdav::{self, WebDavClient},
     Date, Id, RepeatRule, Store, Todo,
 };
@@ -321,6 +322,11 @@ pub struct RuntimeState {
     pub fired_countdowns: HashMap<Id, DateTime<Local>>,
     /// When the last WebDAV sync was started.
     pub last_sync: Option<DateTime<Local>>,
+    /// The last weather report. It stays on screen when a refresh fails.
+    pub weather: Option<Weather>,
+    /// Why the last weather refresh failed.
+    pub weather_error: Option<String>,
+    pub weather_fetching: bool,
     next_toast: u32,
 }
 
@@ -337,6 +343,9 @@ impl RuntimeState {
             fired: HashSet::new(),
             fired_countdowns: HashMap::new(),
             last_sync: None,
+            weather: None,
+            weather_error: None,
+            weather_fetching: false,
             next_toast: 1,
         }
     }
@@ -444,10 +453,20 @@ impl App {
             .theme
             .is_dark(crate::platform::system_prefers_dark());
         let first_weekday = settings.first_weekday;
+        // The last report, so the clock widget has weather before the network answers.
+        let weather = settings
+            .weather
+            .place
+            .as_ref()
+            .and_then(|place| cached_weather(&env.paths.data, place));
         App {
             store: use_signal(|| store),
             settings: use_signal(|| settings),
-            runtime: use_signal(|| RuntimeState::new(dark)),
+            runtime: use_signal(|| {
+                let mut runtime = RuntimeState::new(dark);
+                runtime.weather = weather;
+                runtime
+            }),
             ui: use_signal(|| UiState::new(Local::now().date_naive(), first_weekday)),
             env: use_signal(move || env),
         }
@@ -913,6 +932,9 @@ impl App {
             self.request_sync();
         }
 
+        // Weather, at most twice an hour.
+        self.refresh_weather(false);
+
         // Focus timer.
         let finished = self
             .runtime
@@ -1100,6 +1122,126 @@ impl App {
     }
 }
 
+// ----- weather
+
+/// A report older than this is fetched again.
+const WEATHER_STALE_MINUTES: i64 = 30;
+
+/// The file the last weather report is kept in between runs.
+const WEATHER_FILE: &str = "weather.json";
+
+/// The report an earlier run saved, when it is for `place`.
+fn cached_weather(data: &Path, place: &Place) -> Option<Weather> {
+    let bytes = fs::read(data.join(WEATHER_FILE)).ok()?;
+    let weather: Weather = serde_json::from_slice(&bytes).ok()?;
+    (weather.place == *place).then_some(weather)
+}
+
+impl App {
+    /// Fetch the weather in the background, when the report is older than half
+    /// an hour or when `force` is set. Does nothing while the clock widget is off.
+    pub fn refresh_weather(&self, force: bool) {
+        let (shown, place) = {
+            let settings = self.settings.peek();
+            (
+                settings.widgets.clock.enabled,
+                settings.weather.place.clone(),
+            )
+        };
+        let Some(place) = place.filter(|_| shown) else {
+            return;
+        };
+        let (fetching, fresh) = {
+            let runtime = self.runtime.peek();
+            let fresh = runtime.weather.as_ref().is_some_and(|report| {
+                report.place == place
+                    && Utc::now() - report.fetched_at
+                        < chrono::Duration::minutes(WEATHER_STALE_MINUTES)
+            });
+            (runtime.weather_fetching, fresh)
+        };
+        if fetching || (!force && fresh) {
+            return;
+        }
+        self.runtime_edit(|runtime| runtime.weather_fetching = true);
+        let app = *self;
+        // Detached from the calling component, which may close while the request is in flight.
+        dioxus::prelude::dioxus_core::spawn_forever(async move {
+            let result = tokio::task::spawn_blocking(move || weather::fetch(&place))
+                .await
+                .unwrap_or_else(|error| Err(WeatherError::Network(error.to_string())));
+            app.weather_arrived(result);
+        });
+    }
+
+    fn weather_arrived(&self, result: Result<Weather, WeatherError>) {
+        match result {
+            Ok(report) => {
+                let path = self.env().paths.data.join(WEATHER_FILE);
+                match serde_json::to_string_pretty(&report)
+                    .map_err(std::io::Error::other)
+                    .and_then(|json| todo_core::store::write_atomic(&path, json.as_bytes()))
+                {
+                    Ok(()) => {}
+                    Err(error) => log::warn!("cannot keep the weather report: {error}"),
+                }
+                log::info!("weather: {} {}°C", report.place.name, report.temperature_c);
+                self.runtime_edit(|runtime| {
+                    runtime.weather = Some(report);
+                    runtime.weather_error = None;
+                    runtime.weather_fetching = false;
+                });
+            }
+            Err(error) => {
+                log::warn!("weather refresh failed: {error}");
+                self.runtime_edit(|runtime| {
+                    runtime.weather_error = Some(error.to_string());
+                    runtime.weather_fetching = false;
+                });
+            }
+        }
+    }
+
+    /// Show the weather of another city.
+    pub fn set_weather_place(&self, place: Place) {
+        let cached = cached_weather(&self.env().paths.data, &place);
+        self.settings_edit(|settings| settings.weather.place = Some(place));
+        self.save_settings();
+        // Whatever was shown was for the old city.
+        self.runtime_edit(|runtime| {
+            runtime.weather = cached;
+            runtime.weather_error = None;
+        });
+        self.refresh_weather(true);
+    }
+
+    /// Show or hide the clock widget for good; showing it fetches the weather.
+    pub fn set_clock_shown(&self, on: bool) {
+        self.settings_edit(|settings| settings.widgets.clock.enabled = on);
+        self.save_settings();
+        if on {
+            crate::windows::show(self, crate::windows::Kind::Clock);
+            self.refresh_weather(true);
+        } else {
+            crate::windows::hide(self, crate::windows::Kind::Clock);
+        }
+    }
+
+    /// Hide the clock widget when it is on screen, otherwise show it and turn it on.
+    pub fn toggle_clock(&self) {
+        if self
+            .env()
+            .windows
+            .borrow()
+            .is_shown(crate::windows::Kind::Clock)
+        {
+            crate::windows::hide(self, crate::windows::Kind::Clock);
+        } else {
+            self.set_clock_shown(true);
+        }
+    }
+}
+
 // ----- notes, countdowns and the overview window
 
 impl App {
@@ -1258,4 +1400,51 @@ pub fn date_range(from: Date, until: Date) -> Vec<Date> {
         day += chrono::Duration::days(1);
     }
     days
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(name: &str) -> Place {
+        Place {
+            name: name.into(),
+            latitude: 30.0,
+            longitude: 120.0,
+        }
+    }
+
+    /// An empty scratch folder under the temp directory.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("todo-app-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn weather_cache_is_only_used_for_the_same_place() {
+        let dir = scratch("weather");
+        let report = Weather {
+            place: place("杭州"),
+            temperature_c: 12.0,
+            condition: "晴".into(),
+            feels_like_c: 11.0,
+            humidity: Some(50),
+            wind: None,
+            advisories: Vec::new(),
+            days: Vec::new(),
+            fetched_at: Utc::now(),
+        };
+        let json = serde_json::to_string(&report).unwrap();
+        todo_core::store::write_atomic(&dir.join(WEATHER_FILE), json.as_bytes()).unwrap();
+
+        assert_eq!(cached_weather(&dir, &place("杭州")), Some(report));
+        assert_eq!(cached_weather(&dir, &place("北京")), None);
+        assert_eq!(
+            cached_weather(&scratch("weather-empty"), &place("杭州")),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

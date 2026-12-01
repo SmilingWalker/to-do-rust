@@ -96,21 +96,40 @@ fn number(value: Option<&Value>) -> Option<f64> {
     })
 }
 
-/// Find places by name. Works for places all over the world; names come back in Chinese.
+/// Find places by name, in Chinese or pinyin: "厦门" or "xiamen".
 pub fn search_places(query: &str) -> Result<Vec<Place>, WeatherError> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
     }
+    let places = search_geocoding(query)?;
+    if !places.is_empty() {
+        return Ok(places);
+    }
+    // Cities are indexed under one name only: Xiamen as "厦门市", Hangzhou as
+    // "杭州". People type either form, so try once more the other way round.
+    let other = match query.strip_suffix('市') {
+        Some(stem) => stem.to_string(),
+        None => format!("{query}市"),
+    };
+    let places = search_geocoding(&other)?;
+    if places.is_empty() {
+        return Err(WeatherError::NotFound(query.to_string()));
+    }
+    Ok(places)
+}
+
+/// Ask the geocoding service for `query`; nothing found is an empty list.
+fn search_geocoding(query: &str) -> Result<Vec<Place>, WeatherError> {
     let encoded = percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC);
     let json = get_json(&format!(
         "https://geocoding-api.open-meteo.com/v1/search?name={encoded}&count=8&language=zh&format=json"
     ))?;
-    let results = json
+    Ok(json
         .pointer("/results")
         .and_then(Value::as_array)
-        .ok_or_else(|| WeatherError::NotFound(query.to_string()))?;
-    Ok(results.iter().filter_map(place_from_geocoding).collect())
+        .map(|results| results.iter().filter_map(place_from_geocoding).collect())
+        .unwrap_or_default())
 }
 
 fn place_from_geocoding(item: &Value) -> Option<Place> {
@@ -151,7 +170,7 @@ fn fetch_from_met_no(place: &Place) -> Result<Weather, WeatherError> {
 }
 
 /// What one day adds up to.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct DayTally {
     low: f32,
     high: f32,
@@ -159,6 +178,21 @@ struct DayTally {
     rain_chance: Option<u8>,
     /// Weighted number of times each condition was forecast.
     conditions: BTreeMap<String, usize>,
+}
+
+impl Default for DayTally {
+    /// An empty tally takes any reading as its minimum and maximum, whatever
+    /// the sign of the temperature: starting from 0 would freeze a winter low
+    /// at 0° and a summer high at 0°.
+    fn default() -> Self {
+        DayTally {
+            low: f32::MAX,
+            high: f32::MIN,
+            wind_max: 0.0,
+            rain_chance: None,
+            conditions: BTreeMap::new(),
+        }
+    }
 }
 
 impl DayTally {
@@ -221,8 +255,9 @@ fn from_met_no(json: &Value, place: &Place, now: DateTime<Utc>) -> Option<Weathe
         .unwrap_or("m/s");
     let today = now.with_timezone(&chrono::Local).date_naive();
     let mut tallies: BTreeMap<Date, DayTally> = BTreeMap::new();
-    // Entries come in UTC, one an hour; the first one at or after `now` stands for "now".
-    let mut current: Option<(DateTime<Utc>, Reading)> = None;
+    // Entries come in UTC, one an hour; the one closest in time to `now`
+    // stands for "now" (a tie goes to the later one).
+    let mut current: Option<(u64, Reading)> = None;
     for entry in series {
         let time = entry
             .get("time")
@@ -268,18 +303,12 @@ fn from_met_no(json: &Value, place: &Place, now: DateTime<Utc>) -> Option<Weathe
             .entry(day)
             .or_default()
             .add(temperature, wind, rain_chance, &condition, weight);
-        if time >= now && current.as_ref().is_none_or(|(at, _)| time < *at) {
-            current = Some((time, reading));
+        let distance = (time - now).num_milliseconds().unsigned_abs();
+        if current.as_ref().is_none_or(|(best, _)| distance <= *best) {
+            current = Some((distance, reading));
         }
     }
-    // Nothing at or after now (a stale reply): fall back to the last entry.
-    let (_, reading) = current.or_else(|| {
-        series
-            .iter()
-            .filter_map(|entry| reading_at(entry, wind_unit))
-            .map(|(time, reading)| (time, reading))
-            .last()
-    })?;
+    let (_, reading) = current?;
     let today_tally = tallies.get(&today);
     let condition = reading
         .symbol
@@ -312,37 +341,6 @@ fn from_met_no(json: &Value, place: &Place, now: DateTime<Utc>) -> Option<Weathe
     })
 }
 
-fn reading_at(entry: &Value, wind_unit: &str) -> Option<(DateTime<Utc>, Reading)> {
-    let time = entry
-        .get("time")
-        .and_then(Value::as_str)
-        .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
-        .map(|time| time.with_timezone(&Utc))?;
-    let details = &entry["data"]["instant"]["details"];
-    let (temperature, mut wind) = (
-        number(details.get("air_temperature"))?,
-        number(details.get("wind_speed"))?,
-    );
-    if wind_unit != "m/s" {
-        wind /= 3.6;
-    }
-    Some((
-        time,
-        Reading {
-            temperature: temperature as f32,
-            wind: wind as f32,
-            from: number(details.get("wind_from_direction")).map(|v| v as f32),
-            humidity: number(details.get("relative_humidity")).map(|v| v as u8),
-            symbol: entry
-                .pointer("/data/next_6_hours/summary/symbol_code")
-                .or_else(|| entry.pointer("/data/next_1_hours/summary/symbol_code"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        },
-    ))
-}
-
-/// Met.no's symbol codes in Chinese. Suffixes naming the time of day are dropped.
 fn met_no_condition(code: &str) -> String {
     let base = code.split('_').next().unwrap_or(code);
     match base {
@@ -468,7 +466,7 @@ fn from_wttr(json: &Value, place: &Place, now: DateTime<Utc>) -> Option<Weather>
     })
 }
 
-/// ----- shared helpers
+// ----- shared helpers
 
 /// Eight compass points in Chinese, for the direction the wind blows *from*.
 fn wind_direction(degrees: f32) -> &'static str {
@@ -691,7 +689,7 @@ mod tests {
         ];
         let series: Vec<Value> = readings
             .iter()
-            .map(|(h, t, w, c, r)| entry(*h, *t, *w, *c, *r))
+            .map(|(h, t, w, c, r)| entry(*h, *t, *w, c, *r))
             .collect();
         let json = serde_json::json!({
             "properties": { "meta": { "units": { "wind_speed": "m/s" } }, "timeseries": series }
@@ -706,7 +704,29 @@ mod tests {
         assert_eq!(weather.humidity, Some(40));
         assert!(weather.wind.as_deref().unwrap().contains("西北风"));
         assert_eq!(weather.days[0].date, today);
-        assert_eq!(weather.days[0].high_c, 9.0);
+        // Each day shows the coldest and warmest of its own readings, even when
+        // they are all above zero.
+        let expected: BTreeMap<Date, (f32, f32)> = readings
+            .iter()
+            .map(|(hours, temperature, ..)| {
+                (
+                    (now + chrono::Duration::hours(*hours))
+                        .with_timezone(&chrono::Local)
+                        .date_naive(),
+                    *temperature as f32,
+                )
+            })
+            .filter(|(day, _)| *day >= today)
+            .fold(BTreeMap::new(), |mut days, (day, temperature)| {
+                let (low, high) = days.entry(day).or_insert((f32::MAX, f32::MIN));
+                *low = low.min(temperature);
+                *high = high.max(temperature);
+                days
+            });
+        assert_eq!(weather.days.len(), expected.len());
+        for day in &weather.days {
+            assert_eq!((day.low_c, day.high_c), expected[&day.date]);
+        }
         assert_eq!(weather.days[0].rain_chance, Some(70));
         // Two clear hours and two rainy hours tie: the rougher weather names the day.
         assert_eq!(weather.days[0].condition, "中雨");
@@ -736,6 +756,9 @@ mod tests {
     #[test]
     #[ignore = "needs network access"]
     fn live_search_and_fetch() {
+        // "厦门" is indexed as "厦门市": the search has to try the full name.
+        let xiamen = search_places("厦门").expect("city search");
+        assert!(xiamen.iter().any(|place| place.name.starts_with("厦门")));
         let places = search_places("杭州").expect("city search");
         assert!(!places.is_empty());
         let place = places
