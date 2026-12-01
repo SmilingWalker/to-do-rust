@@ -7,6 +7,7 @@ pub mod float;
 pub mod notes;
 pub mod overview;
 pub mod quick_add;
+pub mod review;
 pub mod settings;
 pub mod toast;
 
@@ -35,6 +36,8 @@ use crate::{platform, state::App, state::WindowRect, theme};
 pub enum Kind {
     Float,
     Overview,
+    /// The finished work of a week, with figures.
+    Review,
     Settings,
     Notes,
     Calendar,
@@ -49,6 +52,7 @@ impl Kind {
         [
             Kind::Float,
             Kind::Overview,
+            Kind::Review,
             Kind::Settings,
             Kind::Notes,
             Kind::Calendar,
@@ -64,6 +68,7 @@ impl Kind {
         match self {
             Kind::Float => "float",
             Kind::Overview => "overview",
+            Kind::Review => "review",
             Kind::Settings => "settings",
             Kind::Notes => "notes",
             Kind::Calendar => "calendar",
@@ -77,6 +82,7 @@ impl Kind {
         match self {
             Kind::Float => "待办浮窗",
             Kind::Overview => "月总览",
+            Kind::Review => "周回顾",
             Kind::Settings => "设置",
             Kind::Notes => "便签",
             Kind::Calendar => "桌面日历",
@@ -102,13 +108,17 @@ impl Kind {
                 | Kind::Calendar
                 | Kind::Clock
                 | Kind::Overview
+                | Kind::Review
                 | Kind::Settings
         )
     }
 
     /// Opening it should take the keyboard focus.
     fn wants_focus(self) -> bool {
-        matches!(self, Kind::Overview | Kind::Settings | Kind::QuickAdd)
+        matches!(
+            self,
+            Kind::Overview | Kind::Review | Kind::Settings | Kind::QuickAdd
+        )
     }
 
     /// Widgets may be pinned under other windows; this is their configured stacking.
@@ -131,6 +141,7 @@ impl Kind {
             Kind::Calendar => (widgets.calendar.width, widgets.calendar.height),
             Kind::Clock => (widgets.clock.width, widgets.clock.height),
             Kind::Overview => (960.0, 700.0),
+            Kind::Review => (780.0, 640.0),
             Kind::Settings => (680.0, 640.0),
             Kind::QuickAdd => (420.0, 92.0),
             Kind::Toast => (340.0, 100.0),
@@ -452,6 +463,7 @@ pub fn WindowRoot(app: App, kind: Kind) -> Element {
         match kind {
             Kind::Float => rsx! { float::FloatWindow { app } },
             Kind::Overview => rsx! { overview::OverviewWindow { app } },
+            Kind::Review => rsx! { review::ReviewWindow { app } },
             Kind::Settings => rsx! { settings::SettingsWindow { app } },
             Kind::Notes => rsx! { notes::NotesWindow { app } },
             Kind::Calendar => rsx! { calendar::CalendarWindow { app } },

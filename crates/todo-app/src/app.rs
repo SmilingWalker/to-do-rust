@@ -582,6 +582,7 @@ fn MainMenu(app: App) -> Element {
             style: "top:64px; right:16px; min-width:210px",
             onclick: move |evt| evt.stop_propagation(),
             MenuEntry { icon: "calendar", label: "月总览", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Overview); } }
+            MenuEntry { icon: "check", label: "周回顾", hint: "看这周完成了什么", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Review); } }
             MenuEntry { icon: "note", label: "便签", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Notes); } }
             MenuEntry { icon: "float", label: "迷你浮窗", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Float); } }
             MenuEntry { icon: "calendar", label: "桌面日历", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Calendar); } }

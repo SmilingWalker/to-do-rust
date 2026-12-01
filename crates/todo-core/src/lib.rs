@@ -12,6 +12,7 @@ pub mod lunar;
 pub mod model;
 pub mod query;
 pub mod repeat;
+pub mod review;
 pub mod settings;
 pub mod store;
 pub mod text;
