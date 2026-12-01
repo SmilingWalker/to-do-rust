@@ -1,0 +1,6 @@
+/target
+**/*.rs~.skel
+*.log
+/data
+/backups
+.playwright-mcp/

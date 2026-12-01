@@ -1,0 +1,24 @@
+[package]
+name = "todo-app"
+version.workspace = true
+edition.workspace = true
+description = "Desktop todo list with transparent desktop widgets"
+
+[[bin]]
+name = "todo-app"
+path = "src/main.rs"
+
+[dependencies]
+todo-core = { workspace = true }
+dioxus = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+log = { workspace = true }
+tokio = { workspace = true }
+arboard = { workspace = true }
+rfd = { workspace = true }
+windows = { workspace = true }
+global-hotkey = "0.7"
+

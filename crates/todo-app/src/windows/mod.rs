@@ -1,0 +1,449 @@
+//! Secondary windows: creation, showing and hiding, placement, and
+//! remembering where the user put them.
+
+pub mod calendar;
+pub mod float;
+pub mod notes;
+pub mod overview;
+pub mod quick_add;
+pub mod settings;
+pub mod toast;
+
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
+
+use dioxus::desktop::tao::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    event::{Event, WindowEvent},
+    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
+};
+use dioxus::desktop::{
+    use_window, use_wry_event_handler, Config, DesktopContext, LogicalSize, WindowBuilder,
+    WindowCloseBehaviour,
+};
+use dioxus::prelude::*;
+use todo_core::settings::Layer;
+use windows::Win32::Foundation::HWND;
+
+use crate::{platform, state::App, state::WindowRect, theme};
+
+/// The secondary windows of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Float,
+    Overview,
+    Settings,
+    Notes,
+    Calendar,
+    QuickAdd,
+    Toast,
+}
+
+impl Kind {
+    pub fn from_key(key: &str) -> Option<Kind> {
+        [
+            Kind::Float,
+            Kind::Overview,
+            Kind::Settings,
+            Kind::Notes,
+            Kind::Calendar,
+            Kind::QuickAdd,
+            Kind::Toast,
+        ]
+        .into_iter()
+        .find(|kind| kind.key() == key)
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Float => "float",
+            Kind::Overview => "overview",
+            Kind::Settings => "settings",
+            Kind::Notes => "notes",
+            Kind::Calendar => "calendar",
+            Kind::QuickAdd => "quick-add",
+            Kind::Toast => "toast",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Float => "待办浮窗",
+            Kind::Overview => "月总览",
+            Kind::Settings => "设置",
+            Kind::Notes => "便签",
+            Kind::Calendar => "桌面日历",
+            Kind::QuickAdd => "快速添加",
+            Kind::Toast => "通知",
+        }
+    }
+
+    /// Transparent, frameless windows that draw a card over the desktop.
+    fn is_widget(self) -> bool {
+        matches!(
+            self,
+            Kind::Float | Kind::Notes | Kind::Calendar | Kind::QuickAdd | Kind::Toast
+        )
+    }
+
+    fn is_resizable(self) -> bool {
+        matches!(
+            self,
+            Kind::Float | Kind::Notes | Kind::Calendar | Kind::Overview | Kind::Settings
+        )
+    }
+
+    /// Opening it should take the keyboard focus.
+    fn wants_focus(self) -> bool {
+        matches!(self, Kind::Overview | Kind::Settings | Kind::QuickAdd)
+    }
+
+    /// Widgets may be pinned under other windows; this is their configured stacking.
+    fn layer(self, app: &App) -> Option<Layer> {
+        let widgets = &app.settings.peek().widgets;
+        match self {
+            Kind::Float => Some(widgets.float.layer),
+            Kind::Notes => Some(widgets.notes.layer),
+            Kind::Calendar => Some(widgets.calendar.layer),
+            _ => None,
+        }
+    }
+
+    fn default_size(self, app: &App) -> (f64, f64) {
+        let widgets = &app.settings.peek().widgets;
+        match self {
+            Kind::Float => (widgets.float.width, widgets.float.height),
+            Kind::Notes => (widgets.notes.width, widgets.notes.height),
+            Kind::Calendar => (widgets.calendar.width, widgets.calendar.height),
+            Kind::Overview => (960.0, 700.0),
+            Kind::Settings => (680.0, 640.0),
+            Kind::QuickAdd => (420.0, 92.0),
+            Kind::Toast => (340.0, 100.0),
+        }
+    }
+}
+
+/// Handles of the windows that exist right now.
+#[derive(Default)]
+pub struct Windows {
+    pub main: Option<DesktopContext>,
+    open: HashMap<Kind, DesktopContext>,
+    /// Windows whose creation is in flight.
+    opening: HashSet<Kind>,
+}
+
+impl Windows {
+    pub fn is_shown(&self, kind: Kind) -> bool {
+        self.open
+            .get(&kind)
+            .is_some_and(|window| window.is_visible())
+    }
+}
+
+/// The native handle of a Dioxus window.
+pub fn hwnd(window: &DesktopContext) -> HWND {
+    HWND(window.hwnd() as *mut core::ffi::c_void)
+}
+
+fn config(app: &App, kind: Kind) -> Config {
+    let saved = app.env().rect(kind.key());
+    let (width, height) = kind.default_size(app);
+    let mut builder = WindowBuilder::new()
+        .with_title(kind.title())
+        .with_decorations(false)
+        .with_resizable(kind.is_resizable())
+        .with_visible(false)
+        .with_min_inner_size(LogicalSize::new(220.0, 100.0))
+        .with_skip_taskbar(!matches!(kind, Kind::Overview | Kind::Settings))
+        .with_focused(kind.wants_focus());
+    if kind.is_widget() {
+        builder = builder.with_transparent(true).with_always_on_top(true);
+    }
+    builder = match saved {
+        // Ignore a remembered size that would be unusable.
+        Some(rect) if rect.w >= MIN_WIDTH && rect.h >= MIN_HEIGHT => builder
+            .with_position(PhysicalPosition::new(rect.x, rect.y))
+            .with_inner_size(PhysicalSize::new(rect.w, rect.h)),
+        _ => builder.with_inner_size(LogicalSize::new(width, height)),
+    };
+    // The same profile as the main window, so every window shares one browser process.
+    let mut config = Config::new()
+        .with_window(builder)
+        .with_close_behaviour(WindowCloseBehaviour::WindowCloses)
+        .with_disable_drag_drop_handler(true)
+        .with_tray_icon_show_window_on_click(false)
+        .with_data_directory(app.env().paths.webview());
+    if kind.is_widget() {
+        config = config.with_background_color((0, 0, 0, 0));
+    }
+    config
+}
+
+/// Make sure the window exists and is visible.
+pub fn show(app: &App, kind: Kind) {
+    let app = *app;
+    let env = app.env();
+    if let Some(window) = env.windows.borrow().open.get(&kind).cloned() {
+        present(&app, &window, kind);
+        return;
+    }
+    let Some(main) = env.windows.borrow().main.clone() else {
+        return;
+    };
+    if !env.windows.borrow_mut().opening.insert(kind) {
+        return;
+    }
+    let config = config(&app, kind);
+    // Detached from the calling component, which may close before the window exists.
+    dioxus::prelude::dioxus_core::spawn_forever(async move {
+        let dom = VirtualDom::new_with_props(WindowRoot, WindowRootProps { app, kind });
+        let opened = main.new_window(dom, config).try_resolve().await;
+        match opened {
+            Ok(window) => {
+                app.env()
+                    .windows
+                    .borrow_mut()
+                    .open
+                    .insert(kind, window.clone());
+                present(&app, &window, kind);
+            }
+            Err(error) => log::error!("cannot open the {kind:?} window: {error}"),
+        }
+        app.env().windows.borrow_mut().opening.remove(&kind);
+    });
+}
+
+fn present(app: &App, window: &DesktopContext, kind: Kind) {
+    if kind == Kind::Toast {
+        place_toast(app, window);
+    }
+    window.set_visible(true);
+    if let Some(layer) = kind.layer(app) {
+        platform::win32::set_layer(hwnd(window), layer);
+    }
+    if kind.wants_focus() {
+        window.set_focus();
+    }
+}
+
+pub fn hide(app: &App, kind: Kind) {
+    let window = app.env().windows.borrow().open.get(&kind).cloned();
+    if let Some(window) = window {
+        window.set_visible(false);
+    }
+}
+
+pub fn toggle(app: &App, kind: Kind) {
+    if app.env().windows.borrow().is_shown(kind) {
+        hide(app, kind);
+    } else {
+        show(app, kind);
+    }
+}
+
+/// Forget a window the user closed (Alt+F4), so it can be opened again.
+pub fn forget(app: &App, kind: Kind) {
+    app.env().windows.borrow_mut().open.remove(&kind);
+}
+
+// ----- main window
+
+pub fn show_main(app: &App) {
+    let main = app.env().windows.borrow().main.clone();
+    if let Some(main) = main {
+        main.set_visible(true);
+        platform::win32::bring_to_front(hwnd(&main));
+        main.set_focus();
+    }
+}
+
+pub fn hide_main(app: &App) {
+    let main = app.env().windows.borrow().main.clone();
+    if let Some(main) = main {
+        main.set_visible(false);
+    }
+}
+
+/// Hide the main window when it is in front; otherwise bring it up.
+pub fn toggle_main(app: &App) {
+    let main = app.env().windows.borrow().main.clone();
+    match main {
+        Some(main) if main.is_visible() && platform::win32::is_foreground(hwnd(&main)) => {
+            main.set_visible(false)
+        }
+        _ => show_main(app),
+    }
+}
+
+/// Close every window, which ends the app.
+pub fn close_all(app: &App) {
+    let env = app.env();
+    let (others, main) = {
+        let windows = env.windows.borrow();
+        (
+            windows.open.values().cloned().collect::<Vec<_>>(),
+            windows.main.clone(),
+        )
+    };
+    for window in others.into_iter().chain(main) {
+        window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+        window.close();
+    }
+}
+
+// ----- window positions
+
+/// Minimum time between two writes of the window position file.
+const RECT_SAVE_INTERVAL: Duration = Duration::from_millis(400);
+
+/// Remember where a window is, and save it after the user stops moving it.
+/// Remember where a window is. Move events arrive in bursts while a window is
+/// dragged, so the file is rewritten at most every [`RECT_SAVE_INTERVAL`].
+pub fn remember_rect(app: &App, key: &'static str, rect: WindowRect) {
+    let env = app.env();
+    {
+        let mut rects = env.rects.borrow_mut();
+        if rects.get(key) == Some(&rect) {
+            return;
+        }
+        rects.insert(key.to_string(), rect);
+    }
+    if env.rect_saved.get().elapsed() >= RECT_SAVE_INTERVAL {
+        env.rect_saved.set(Instant::now());
+        env.save_rects();
+    }
+}
+
+/// Position and size of a window, or `None` when it is minimized or hidden
+/// (its size is then 0x0, which must not be remembered).
+fn rect_of(window: &DesktopContext) -> Option<WindowRect> {
+    let position = window.outer_position().ok()?;
+    let size = window.inner_size();
+    if size.width < MIN_WIDTH || size.height < MIN_HEIGHT {
+        return None;
+    }
+    Some(WindowRect {
+        x: position.x,
+        y: position.y,
+        w: size.width,
+        h: size.height,
+    })
+}
+
+/// Smallest window size worth remembering (physical pixels).
+const MIN_WIDTH: u32 = 200;
+const MIN_HEIGHT: u32 = 200;
+
+/// Track the position and size of the current window under `key`.
+pub fn remember_position(app: App, key: &'static str) {
+    let desktop = use_window();
+    let id = desktop.id();
+    use_wry_event_handler(move |event: &Event<_>, _target| match event {
+        Event::WindowEvent {
+            window_id,
+            event: WindowEvent::Moved(_) | WindowEvent::Resized(_),
+            ..
+        } if *window_id == id => {
+            if let Some(rect) = rect_of(&desktop) {
+                remember_rect(&app, key, rect);
+            }
+        }
+        // The window is going away for good: write its last position now and
+        // let it be opened again later.
+        Event::WindowEvent {
+            window_id,
+            event: WindowEvent::Destroyed { .. },
+            ..
+        } if *window_id == id => {
+            if let Some(rect) = rect_of(&desktop) {
+                remember_rect(&app, key, rect);
+            }
+            app.env().save_rects();
+            if let Some(kind) = Kind::from_key(key) {
+                forget(&app, kind);
+            }
+        }
+        _ => {}
+    });
+}
+
+// ----- toast placement
+
+/// Put the toast window in the bottom-right corner of the main window's monitor.
+pub(super) fn place_toast(app: &App, window: &DesktopContext) {
+    let count = app.runtime.read().toasts.len().max(1);
+    let scale = window.scale_factor();
+    let (width, height) = (
+        (340.0 * scale) as u32,
+        ((count * 78 + 24) as f64 * scale) as u32,
+    );
+    let main = app.env().windows.borrow().main.clone();
+    let area = main
+        .as_ref()
+        .and_then(|main| platform::win32::monitor(hwnd(main)));
+    let (x, y) = match area {
+        Some(area) => (
+            area.right - width as i32 - (12.0 * scale) as i32,
+            area.bottom - height as i32 - (12.0 * scale) as i32,
+        ),
+        None => (0, 0),
+    };
+    window.set_inner_size(PhysicalSize::new(width, height));
+    window.set_outer_position(PhysicalPosition::new(x, y));
+}
+
+// ----- keyboard
+
+/// Forwards key presses that reach the page itself to the window's root
+/// element. When nothing inside the page has the focus (the user clicked on
+/// empty space), that is where key events end up, and element handlers never
+/// see them, so window-wide shortcuts would stop working.
+const KEY_FORWARDING: &str = r#"
+    (() => {
+        if (window.__forwardsKeys) return;
+        window.__forwardsKeys = true;
+        document.addEventListener('keydown', event => {
+            const own = document.querySelector('.key-root');
+            if (!own || (event.target !== document.body && event.target !== document.documentElement)) return;
+            own.dispatchEvent(new KeyboardEvent('keydown', {
+                key: event.key, code: event.code, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey,
+                altKey: event.altKey, metaKey: event.metaKey, isComposing: event.isComposing,
+                bubbles: true, cancelable: true,
+            }));
+        });
+    })();
+"#;
+
+/// Install [`KEY_FORWARDING`] in the current window. Call it from the window's root component.
+pub fn use_key_forwarding() {
+    use_hook(|| {
+        spawn(async move {
+            let _ = dioxus::document::eval(KEY_FORWARDING).await;
+        });
+    });
+}
+
+// ----- the root of every secondary window
+
+#[component]
+pub fn WindowRoot(app: App, kind: Kind) -> Element {
+    let dark = app.runtime.read().dark;
+    rsx! {
+        style { {include_str!("../../assets/style.css")} }
+        style { {theme::vars(dark)} }
+        if kind.is_widget() {
+            style { { "html, body { background: transparent; }" } }
+        }
+        match kind {
+            Kind::Float => rsx! { float::FloatWindow { app } },
+            Kind::Overview => rsx! { overview::OverviewWindow { app } },
+            Kind::Settings => rsx! { settings::SettingsWindow { app } },
+            Kind::Notes => rsx! { notes::NotesWindow { app } },
+            Kind::Calendar => rsx! { calendar::CalendarWindow { app } },
+            Kind::QuickAdd => rsx! { quick_add::QuickAddWindow { app } },
+            Kind::Toast => rsx! { toast::ToastWindow { app } },
+        }
+    }
+}
