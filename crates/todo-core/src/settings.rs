@@ -193,6 +193,9 @@ pub struct Settings {
     pub widgets: WidgetsSettings,
     /// Keep the overview behind other windows, on the desktop.
     pub overview_on_desktop: bool,
+    /// Move a widget the last few pixels onto a screen edge or next to another
+    /// window when it is dropped close to it.
+    pub snap_widgets: bool,
     pub weather: WeatherSettings,
     pub webdav: WebDavSettings,
     /// The model the weekly report is asked for.
@@ -216,6 +219,7 @@ impl Default for Settings {
             main_always_on_top: false,
             widgets: WidgetsSettings::default(),
             overview_on_desktop: false,
+            snap_widgets: true,
             weather: WeatherSettings::default(),
             webdav: WebDavSettings::default(),
             ai: crate::ai::AiSettings::default(),

@@ -159,6 +159,9 @@ pub fn SettingsWindow(app: App) -> Element {
                             oninput: move |evt| change(&app, |settings| settings.widgets.calendar.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
                         }
                     }
+                    Row { title: "小部件自动对齐", hint: "拖到屏幕边缘或另一个窗口旁边时自动贴近、对齐",
+                        Switch { on: settings.snap_widgets, onchange: Callback::new(move |on| change(&app, |settings| settings.snap_widgets = on)) }
+                    }
                     Row { title: "月总览固定在桌面", hint: "总览窗口排在所有窗口之后，只显示桌面时可见",
                         Switch { on: settings.overview_on_desktop, onchange: Callback::new(move |on| change(&app, |settings| settings.overview_on_desktop = on)) }
                     }

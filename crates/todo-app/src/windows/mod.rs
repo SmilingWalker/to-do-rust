@@ -185,8 +185,9 @@ fn config(app: &App, kind: Kind) -> Config {
     if kind.is_widget() {
         builder = builder.with_transparent(true).with_always_on_top(true);
     }
-    builder = match saved {
-        // Ignore a remembered size that would be unusable.
+    builder = match saved.and_then(on_screen) {
+        // Ignore a remembered size that would be unusable, or a spot that is no
+        // longer on any monitor.
         Some(rect) if rect.w >= MIN_WIDTH && rect.h >= MIN_HEIGHT => builder
             .with_position(PhysicalPosition::new(rect.x, rect.y))
             .with_inner_size(PhysicalSize::new(rect.w, rect.h)),
@@ -203,6 +204,18 @@ fn config(app: &App, kind: Kind) -> Config {
         config = config.with_background_color((0, 0, 0, 0));
     }
     config
+}
+
+/// A remembered position, pulled back onto the monitor it was on. A window
+/// that is not on any monitor gets the default position.
+pub fn on_screen(rect: WindowRect) -> Option<WindowRect> {
+    let (x, y) = platform::win32::keep_on_screen(platform::win32::Rect {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x + rect.w as i32,
+        bottom: rect.y + rect.h as i32,
+    })?;
+    Some(WindowRect { x, y, ..rect })
 }
 
 /// Make sure the window exists and is visible.
@@ -232,6 +245,10 @@ pub fn show(app: &App, kind: Kind) {
                     .open
                     .insert(kind, window.clone());
                 present(&app, &window, kind);
+                // A window that came back on screen must not remember being off it.
+                if let Some(rect) = rect_of(&window) {
+                    remember_rect(&app, kind.key(), rect);
+                }
             }
             Err(error) => log::error!("cannot open the {kind:?} window: {error}"),
         }
@@ -364,6 +381,11 @@ const MIN_HEIGHT: u32 = 200;
 pub fn remember_position(app: App, key: &'static str) {
     let desktop = use_window();
     let id = desktop.id();
+    if let Some(kind @ (Kind::Float | Kind::Notes | Kind::Calendar | Kind::Clock)) =
+        Kind::from_key(key)
+    {
+        use_hook(|| watch_snap(app, desktop.clone(), kind));
+    }
     use_wry_event_handler(move |event: &Event<_>, _target| match event {
         Event::WindowEvent {
             window_id,
@@ -391,6 +413,68 @@ pub fn remember_position(app: App, key: &'static str) {
         }
         _ => {}
     });
+}
+
+// ----- snapping widgets
+
+/// After a widget is dragged somewhere and let go, line it up with the screen
+/// edge or with another window it was dropped close to.
+fn watch_snap(app: App, desktop: DesktopContext, kind: Kind) {
+    spawn(async move {
+        let handle = hwnd(&desktop);
+        let mut previous: Option<platform::win32::Rect> = None;
+        // The spot the window was last checked at, so it is nudged only once.
+        let mut checked: Option<platform::win32::Rect> = None;
+        loop {
+            tokio::time::sleep(SNAP_POLL).await;
+            let Some(rect) = platform::win32::window_rect(handle) else {
+                continue;
+            };
+            if previous != Some(rect) {
+                previous = Some(rect);
+                checked = None;
+                continue;
+            }
+            // Still for a while: if the button is up, the drag has ended.
+            if checked != Some(rect) && !platform::win32::left_button_down() {
+                checked = Some(rect);
+                try_snap(&app, &desktop, kind, rect);
+            }
+        }
+    });
+}
+
+const SNAP_POLL: Duration = Duration::from_millis(90);
+
+fn try_snap(app: &App, desktop: &DesktopContext, kind: Kind, rect: platform::win32::Rect) {
+    if !app.settings.peek().snap_widgets || !desktop.is_visible() {
+        return;
+    }
+    // Every other window on screen, the main window included.
+    let windows: Vec<DesktopContext> = {
+        let env = app.env();
+        let open = env.windows.borrow();
+        open.open
+            .iter()
+            .filter(|(other, _)| **other != kind)
+            .map(|(_, window)| window.clone())
+            .chain(open.main.iter().cloned())
+            .collect()
+    };
+    let handle = hwnd(desktop);
+    let Some(area) = platform::win32::monitor(handle) else {
+        return;
+    };
+    let lines: Vec<platform::win32::Rect> = windows
+        .iter()
+        .filter(|window| window.is_visible())
+        .filter_map(|window| platform::win32::window_rect(hwnd(window)))
+        .collect();
+    let Some((x, y)) = crate::snap::snap(rect, area, &lines, crate::snap::THRESHOLD) else {
+        return;
+    };
+    let (width, height) = rect.size();
+    platform::win32::move_window(handle, x, y, width, height);
 }
 
 // ----- toast placement

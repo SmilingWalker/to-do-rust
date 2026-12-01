@@ -9,7 +9,8 @@ use std::{
 use std::sync::LazyLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, GetAsyncKeyState, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_LBUTTON, VK_MENU,
@@ -22,6 +23,53 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use todo_core::settings::Layer;
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn a_window_is_pulled_back_into_the_work_area() {
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(
+            pulled_into(rect(100, 100, 780, 1000), area),
+            (100, 100),
+            "already inside"
+        );
+        assert_eq!(
+            pulled_into(rect(1700, 900, 2380, 1800), area),
+            (1240, 140),
+            "hanging off the bottom-right"
+        );
+        assert_eq!(
+            pulled_into(rect(-300, 40, 380, 940), area),
+            (0, 40),
+            "hanging off the left"
+        );
+    }
+
+    #[test]
+    fn a_window_taller_than_the_screen_sits_at_the_top() {
+        let area = rect(0, 40, 1280, 720);
+        assert_eq!(pulled_into(rect(200, 500, 1000, 1500), area), (200, 40));
+    }
+
+    #[test]
+    fn a_position_on_no_monitor_is_rejected() {
+        // Far to the right of every monitor: as if its monitor was unplugged.
+        let off = rect(50_000, 50_000, 50_300, 50_200);
+        assert_eq!(keep_on_screen(off), None);
+    }
+}
 
 /// Id of the subclass that keeps a window at the bottom of the stack.
 const BOTTOM_SUBCLASS_ID: usize = 0x7D0A;
@@ -70,6 +118,53 @@ pub fn monitor(hwnd: HWND) -> Option<Rect> {
             bottom: work.bottom,
         })
     }
+}
+
+/// Where a window last was, nudged so that it is whole on screen: `None` when
+/// it is not on any monitor (the monitor was unplugged, or the screen got
+/// smaller), so the caller starts from the default position instead.
+pub fn keep_on_screen(rect: Rect) -> Option<(i32, i32)> {
+    unsafe {
+        let native = RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        };
+        if MonitorFromRect(&native, MONITOR_DEFAULTTONULL).0.is_null() {
+            return None;
+        }
+        let handle = MonitorFromRect(&native, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..std::mem::zeroed()
+        };
+        if !GetMonitorInfoW(handle, &mut info).as_bool() {
+            return None;
+        }
+        let work = info.rcWork;
+        Some(pulled_into(
+            rect,
+            Rect {
+                left: work.left,
+                top: work.top,
+                right: work.right,
+                bottom: work.bottom,
+            },
+        ))
+    }
+}
+
+/// The top-left corner `rect` has to move to lie inside `area`, keeping its
+/// size. A window larger than the area sits at the area's top-left corner.
+pub fn pulled_into(rect: Rect, area: Rect) -> (i32, i32) {
+    let (width, height) = rect.size();
+    (
+        rect.left
+            .clamp(area.left, (area.right - width).max(area.left)),
+        rect.top
+            .clamp(area.top, (area.bottom - height).max(area.top)),
+    )
 }
 
 pub fn move_window(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
