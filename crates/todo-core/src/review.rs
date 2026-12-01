@@ -188,6 +188,34 @@ pub fn completed_span(store: &Store) -> Option<(Date, Date)> {
         })
 }
 
+/// Open todos due between `from` and `until`, as a Markdown list for the AI
+/// report. Todos without a date (the inbox) come last. At most `limit` lines.
+pub fn upcoming_markdown(store: &Store, from: Date, until: Date, limit: usize) -> String {
+    let mut open: Vec<&Todo> = store
+        .todos
+        .iter()
+        .filter(|todo| todo.is_alive() && !todo.done && todo.parent_id.is_none())
+        .filter(|todo| todo.date.is_none_or(|due| due >= from && due <= until))
+        .collect();
+    open.sort_by_key(|todo| (todo.date.is_none(), todo.date));
+    open.into_iter()
+        .take(limit)
+        .map(|todo| match todo.date {
+            Some(due) => format!(
+                "- {}（{} {}）",
+                todo.title,
+                text::month_day(due),
+                Weekday::of(due).zh()
+            ),
+            None => format!("- {}（收集箱）", todo.title),
+        })
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        )
+}
+
 /// The week as a Markdown document: the figures, then what was finished each day.
 pub fn to_markdown(review: &Review) -> String {
     let mut out = String::new();
@@ -430,6 +458,52 @@ mod tests {
         let generated = store.generate_repeats(day(24), 3, now);
         assert!(generated >= 3, "occurrences were generated: {generated}");
         assert_eq!(week(&store).created, 1);
+    }
+
+    #[test]
+    fn upcoming_lists_open_todos_in_date_order_then_the_inbox() {
+        let mut store = store();
+        let later = add(&mut store, "下下周的", testutil::d(2026, 12, 8));
+        let inbox = store.add_todo(
+            TodoInput {
+                title: "收集箱的事".into(),
+                ..Default::default()
+            },
+            testutil::at(0),
+        );
+        let first = add(&mut store, "周一要交的", day(30));
+        add(&mut store, "周三的事", testutil::d(2026, 12, 2));
+        let done = add(&mut store, "已经做完的", day(30));
+        let child = child(&mut store, first, "子任务");
+        finish(&mut store, done, day(30));
+
+        // Open todos due in the range, by date, then the inbox.
+        let list = upcoming_markdown(&store, day(30), testutil::d(2026, 12, 6), 10);
+        assert_eq!(
+            list,
+            "- 周一要交的（11-30 周一）
+- 周三的事（12-02 周三）
+- 收集箱的事（收集箱）"
+        );
+        assert_eq!(
+            upcoming_markdown(&store, day(30), testutil::d(2026, 12, 6), 2),
+            "- 周一要交的（11-30 周一）
+- 周三的事（12-02 周三）"
+        );
+        assert_eq!(
+            upcoming_markdown(
+                &store,
+                testutil::d(2026, 12, 7),
+                testutil::d(2026, 12, 13),
+                10
+            ),
+            "- 下下周的（12-08 周二）
+- 收集箱的事（收集箱）",
+            "the inbox counts for any week"
+        );
+        assert_ne!(later, first);
+        assert!(!store.get(inbox).unwrap().done);
+        assert!(!store.get(child).unwrap().done);
     }
 
     #[test]

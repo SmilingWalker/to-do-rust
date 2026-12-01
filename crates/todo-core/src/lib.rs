@@ -4,6 +4,7 @@
 //! Every function that depends on "now" takes the current date and timestamp as
 //! arguments, which keeps the logic deterministic and testable.
 
+pub mod ai;
 pub mod export;
 pub mod holiday;
 pub mod http;

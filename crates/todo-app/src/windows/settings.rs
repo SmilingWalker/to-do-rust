@@ -248,6 +248,31 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                 }
 
+                section { h2 { "AI 周报" }
+                    p { class: "status", "在「周回顾」里让 AI 读一读这一周完成的事，写一份小结。任何 OpenAI 兼容的接口都可以（OpenAI、DeepSeek、智谱、本地 Ollama 等）。密钥用当前 Windows 账户加密保存，只在生成周报时连同这一周的待办记录一起发送。" }
+                    div { class: "field",
+                        label { "接口地址" }
+                        input { r#type: "text", style: INPUT_STYLE, placeholder: "https://api.openai.com/v1", value: "{settings.ai.base_url}",
+                            oninput: move |evt| change(&app, |settings| settings.ai.base_url = evt.value()),
+                        }
+                    }
+                    div { class: "row2",
+                        div { class: "field",
+                            label { "模型" }
+                            input { r#type: "text", style: INPUT_STYLE, placeholder: "gpt-4o-mini", value: "{settings.ai.model}", autocomplete: "off",
+                                oninput: move |evt| change(&app, |settings| settings.ai.model = evt.value()),
+                            }
+                        }
+                        div { class: "field",
+                            label { "API Key" }
+                            // Left empty on purpose: the stored value is encrypted and never shown.
+                            input { r#type: "password", style: INPUT_STYLE, placeholder: if settings.ai.api_key.is_empty() { "sk-…" } else { "已保存，输入可更换" }, autocomplete: "new-password",
+                                oninput: move |evt| change(&app, |settings| settings.ai.api_key = crate::platform::secrets::protect(&evt.value())),
+                            }
+                        }
+                    }
+                }
+
                 section { h2 { "关于" }
                     p { class: "status", "待办清单 {VERSION} · 按天规划的桌面待办：浮窗、月总览、便签、天气时钟、番茄钟与 WebDAV 同步。数据保存在本机。" }
                 }

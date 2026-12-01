@@ -195,6 +195,8 @@ pub struct Settings {
     pub overview_on_desktop: bool,
     pub weather: WeatherSettings,
     pub webdav: WebDavSettings,
+    /// The model the weekly report is asked for.
+    pub ai: crate::ai::AiSettings,
 }
 
 impl Default for Settings {
@@ -216,6 +218,7 @@ impl Default for Settings {
             overview_on_desktop: false,
             weather: WeatherSettings::default(),
             webdav: WebDavSettings::default(),
+            ai: crate::ai::AiSettings::default(),
         }
     }
 }
