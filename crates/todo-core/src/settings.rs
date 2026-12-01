@@ -90,6 +90,7 @@ pub struct WidgetsSettings {
     pub float: WidgetSettings,
     pub notes: WidgetSettings,
     pub calendar: WidgetSettings,
+    pub clock: WidgetSettings,
 }
 
 impl Default for WidgetsSettings {
@@ -104,6 +105,11 @@ impl Default for WidgetsSettings {
             calendar: WidgetSettings {
                 width: 420.0,
                 height: 380.0,
+                ..WidgetSettings::default()
+            },
+            clock: WidgetSettings {
+                width: 300.0,
+                height: 360.0,
                 ..WidgetSettings::default()
             },
         }
@@ -155,6 +161,24 @@ impl Default for WebDavSettings {
     }
 }
 
+/// The weather widget: whether to show it, and for which place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherSettings {
+    pub enabled: bool,
+    /// `None` until the user picks a city.
+    pub place: Option<crate::weather::Place>,
+}
+
+impl Default for WeatherSettings {
+    fn default() -> Self {
+        WeatherSettings {
+            enabled: false,
+            place: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -178,6 +202,7 @@ pub struct Settings {
     pub widgets: WidgetsSettings,
     /// Keep the overview behind other windows, on the desktop.
     pub overview_on_desktop: bool,
+    pub weather: WeatherSettings,
     pub webdav: WebDavSettings,
 }
 
@@ -198,6 +223,7 @@ impl Default for Settings {
             main_always_on_top: false,
             widgets: WidgetsSettings::default(),
             overview_on_desktop: false,
+            weather: WeatherSettings::default(),
             webdav: WebDavSettings::default(),
         }
     }

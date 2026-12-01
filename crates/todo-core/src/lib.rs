@@ -6,6 +6,7 @@
 
 pub mod export;
 pub mod holiday;
+pub mod http;
 pub mod id;
 pub mod lunar;
 pub mod model;
@@ -14,6 +15,7 @@ pub mod repeat;
 pub mod settings;
 pub mod store;
 pub mod text;
+pub mod weather;
 pub mod webdav;
 
 pub use id::Id;
