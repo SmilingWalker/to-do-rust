@@ -204,6 +204,8 @@ pub struct Settings {
     pub webdav: WebDavSettings,
     /// The model the weekly report is asked for.
     pub ai: crate::ai::AiSettings,
+    /// The first-run guide was finished or skipped.
+    pub onboarded: bool,
 }
 
 impl Default for Settings {
@@ -227,6 +229,7 @@ impl Default for Settings {
             weather: WeatherSettings::default(),
             webdav: WebDavSettings::default(),
             ai: crate::ai::AiSettings::default(),
+            onboarded: false,
         }
     }
 }

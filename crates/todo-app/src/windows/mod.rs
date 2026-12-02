@@ -10,6 +10,7 @@ pub mod quick_add;
 pub mod review;
 pub mod settings;
 pub mod toast;
+pub mod wizard;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -44,6 +45,8 @@ pub enum Kind {
     Clock,
     QuickAdd,
     Toast,
+    /// The first-run guide.
+    Wizard,
 }
 
 impl Kind {
@@ -58,6 +61,7 @@ impl Kind {
             Kind::Clock,
             Kind::QuickAdd,
             Kind::Toast,
+            Kind::Wizard,
         ]
         .into_iter()
         .find(|kind| kind.key() == key)
@@ -74,6 +78,7 @@ impl Kind {
             Kind::Clock => "clock",
             Kind::QuickAdd => "quick-add",
             Kind::Toast => "toast",
+            Kind::Wizard => "wizard",
         }
     }
 
@@ -88,6 +93,7 @@ impl Kind {
             Kind::Clock => "天气时钟",
             Kind::QuickAdd => "快速添加",
             Kind::Toast => "通知",
+            Kind::Wizard => "使用向导",
         }
     }
 
@@ -116,7 +122,7 @@ impl Kind {
     fn wants_focus(self) -> bool {
         matches!(
             self,
-            Kind::Overview | Kind::Review | Kind::Settings | Kind::QuickAdd
+            Kind::Overview | Kind::Review | Kind::Settings | Kind::QuickAdd | Kind::Wizard
         )
     }
 
@@ -132,6 +138,7 @@ impl Kind {
             Kind::Settings => (680.0, 640.0),
             Kind::QuickAdd => (420.0, 92.0),
             Kind::Toast => (340.0, 100.0),
+            Kind::Wizard => (620.0, 470.0),
         }
     }
 }
@@ -587,6 +594,7 @@ pub fn WindowRoot(app: App, kind: Kind) -> Element {
             Kind::Clock => rsx! { clock::ClockWindow { app } },
             Kind::QuickAdd => rsx! { quick_add::QuickAddWindow { app } },
             Kind::Toast => rsx! { toast::ToastWindow { app } },
+            Kind::Wizard => rsx! { wizard::WizardWindow { app } },
         }
     }
 }

@@ -69,6 +69,13 @@ pub fn root() -> Element {
         }
     });
 
+    // A new installation has no settings file yet: open the guide.
+    use_hook(|| {
+        if !app.env().paths.settings().exists() {
+            windows::show(&app, windows::Kind::Wizard);
+        }
+    });
+
     windows::remember_position(app, "main");
     windows::use_key_forwarding();
     apply_settings(app, desktop.clone());
@@ -602,6 +609,7 @@ fn MainMenu(app: App) -> Element {
             }
             div { class: "menu-sep" }
             MenuEntry { icon: "settings", label: "设置", hint: "", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Settings); } }
+            MenuEntry { icon: "more", label: "使用向导", hint: "", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Wizard); } }
             MenuEntry { icon: "more", label: "关于", hint: "", onclick: move |_| {
                 app.close_panel();
                 dioxus::prelude::dioxus_core::spawn_forever(about());
