@@ -69,6 +69,9 @@ pub fn root() -> Element {
         }
     });
 
+    // Now and then a newer release: look once per run, a little after start-up.
+    use_hook(|| app.check_for_updates(false));
+
     // A new installation has no settings file yet: open the guide.
     use_hook(|| {
         if !app.env().paths.settings().exists() {
@@ -609,6 +612,7 @@ fn MainMenu(app: App) -> Element {
             }
             div { class: "menu-sep" }
             MenuEntry { icon: "settings", label: "设置", hint: "", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Settings); } }
+            MenuEntry { icon: "sync", label: "检查更新", hint: "", onclick: move |_| { app.close_panel(); app.check_for_updates(true); } }
             MenuEntry { icon: "more", label: "使用向导", hint: "", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Wizard); } }
             MenuEntry { icon: "more", label: "关于", hint: "", onclick: move |_| {
                 app.close_panel();

@@ -288,6 +288,18 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                 }
 
+                section { h2 { "更新" }
+                    p { class: "status", "发布新版本时，在下载地址旁放一个 latest.json（内容是版本号和下载地址，格式见 README）。填上它的地址，程序启动时就会检查有没有新版本；留空则不检查。" }
+                    Row { title: "启动时检查更新", hint: String::new(),
+                        Switch { on: settings.check_updates, onchange: Callback::new(move |on| change(&app, |settings| settings.check_updates = on)) }
+                    }
+                    Row { title: "更新信息地址", hint: "例如 https://example.com/todo-app/latest.json",
+                        input { r#type: "text", style: "{INPUT_STYLE};width:260px", placeholder: "https://", value: "{settings.update_url}",
+                            oninput: move |evt| change(&app, |settings| settings.update_url = evt.value()),
+                        }
+                    }
+                }
+
                 section { h2 { "关于" }
                     p { class: "status", "待办清单 {VERSION} · 按天规划的桌面待办：浮窗、月总览、便签、天气时钟、番茄钟与 WebDAV 同步。数据保存在本机。" }
                 }

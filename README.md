@@ -66,12 +66,27 @@ cargo run --release
 
 全局快捷键（默认 `Ctrl+Alt+K` 快速添加、`Ctrl+Alt+D` 主窗口、`Ctrl+Alt+F` 浮窗）可在设置里改；被其他程序占用的快捷键会自动跳过，不影响运行。在月总览里 `Ctrl+C` / `Ctrl+V` / `Delete` 作用于选中的日期。
 
+## 打包与发布
+
+```powershell
+powershell -File scripts\package.ps1
+```
+
+会先做 release 构建，然后在 `dist\` 里生成 `todo-app-<版本>-win-x64.zip`（exe + README，绿色便携）和 `latest.json`（更新信息文件）。装了 Inno Setup 6 的话再生成一个安装包 `todo-app-<版本>-setup.exe`（开始菜单快捷方式、可选开机自启）。
+
+**更新检查**：把 zip 和 `latest.json` 放到任意能下载的地方（对象存储、网盘直链、自己的服务器都行），把 `latest.json` 里的 `url` 改成 zip 的地址；在程序的设置 →「更新」里填上 `latest.json` 的地址即可。启动时（以及主菜单的「检查更新」）会读取它，版本更新就提示去下载。格式：
+
+```json
+{ "version": "0.2.0", "url": "https://example.com/todo-app-0.2.0-win-x64.zip", "notes": "这次更新了什么" }
+```
+
 ## 代码结构
 
 ```
 crates/
   todo-core/   领域逻辑，不依赖界面：数据模型、存储、重复规则、延期、农历与节假日、天气、导入导出、WebDAV
-  todo-app/    桌面端：主窗口、浮窗、月总览、便签、日历、天气时钟、设置，托盘 / 快捷键 / Win32
+  todo-app/    桌面端：主窗口、浮窗、月总览、周回顾、便签、日历、天气时钟、设置、向导，托盘 / 快捷键 / Win32
+scripts/      打包脚本（package.ps1）与 Inno Setup 安装脚本
 ```
 
 `todo-core` 可以单独测试：`cargo test -p todo-core`。

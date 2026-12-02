@@ -206,6 +206,10 @@ pub struct Settings {
     pub ai: crate::ai::AiSettings,
     /// The first-run guide was finished or skipped.
     pub onboarded: bool,
+    /// Where the release manifest is published (see `update.rs`); empty means no checking.
+    pub update_url: String,
+    /// Look for a newer version when the app starts.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -230,6 +234,8 @@ impl Default for Settings {
             webdav: WebDavSettings::default(),
             ai: crate::ai::AiSettings::default(),
             onboarded: false,
+            update_url: String::new(),
+            check_updates: true,
         }
     }
 }

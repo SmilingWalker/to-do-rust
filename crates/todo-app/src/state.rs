@@ -327,6 +327,8 @@ pub struct RuntimeState {
     /// Why the last weather refresh failed.
     pub weather_error: Option<String>,
     pub weather_fetching: bool,
+    /// An update check is in flight.
+    pub checking_updates: bool,
     next_toast: u32,
 }
 
@@ -346,6 +348,7 @@ impl RuntimeState {
             weather: None,
             weather_error: None,
             weather_fetching: false,
+            checking_updates: false,
             next_toast: 1,
         }
     }
@@ -1117,6 +1120,84 @@ impl App {
                 running,
                 message,
                 error,
+            }
+        });
+    }
+}
+
+// ----- updates
+
+/// Open an address in the default browser.
+pub fn open_url(url: &str) {
+    let _ = std::process::Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(url)
+        .spawn();
+}
+
+/// Ask whether to download a new release, and open the download page if so.
+fn announce(release: todo_core::update::Release, current: &str) {
+    let current = current.to_string();
+    dioxus::prelude::dioxus_core::spawn_forever(async move {
+        let mut text = format!("有新版本 {}（当前 {}）。", release.version, current);
+        if !release.notes.trim().is_empty() {
+            text.push_str(&format!(
+                "
+
+{}",
+                release.notes.trim()
+            ));
+        }
+        text.push_str(
+            "
+
+现在去下载吗？",
+        );
+        let answer = rfd::AsyncMessageDialog::new()
+            .set_title("发现新版本")
+            .set_description(text)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            .await;
+        if answer == rfd::MessageDialogResult::Yes {
+            open_url(&release.url);
+        }
+    });
+}
+
+impl App {
+    /// Look for a newer release in the background. The automatic check at
+    /// start-up only speaks up when there is one; a manual check also says so
+    /// when this is the latest version, and why it could not tell.
+    pub fn check_for_updates(&self, manual: bool) {
+        let (enabled, url) = {
+            let settings = self.settings.peek();
+            (settings.check_updates, settings.update_url.clone())
+        };
+        if url.trim().is_empty() || (!manual && !enabled) || self.runtime.peek().checking_updates {
+            return;
+        }
+        self.runtime_edit(|runtime| runtime.checking_updates = true);
+        let app = *self;
+        dioxus::prelude::dioxus_core::spawn_forever(async move {
+            // Not in the way of starting up.
+            if !manual {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+            }
+            let result = tokio::task::spawn_blocking(move || {
+                todo_core::update::check(&url, env!("CARGO_PKG_VERSION"))
+            })
+            .await
+            .unwrap_or_else(|error| {
+                Err(todo_core::update::UpdateError::Network(error.to_string()))
+            });
+            app.runtime_edit(|runtime| runtime.checking_updates = false);
+            match result {
+                Ok(Some(release)) => announce(release, env!("CARGO_PKG_VERSION")),
+                Ok(None) if manual => app.notify("检查更新", "已是最新版本。".to_string(), false),
+                Err(error) if manual => app.notify("检查更新失败", error.to_string(), true),
+                Err(error) => log::info!("update check failed: {error}"),
+                Ok(None) => {}
             }
         });
     }
