@@ -55,6 +55,9 @@ pub struct WidgetSettings {
     pub layer: Layer,
     /// 0.2 – 1.0
     pub opacity: f32,
+    /// Live in the desktop, behind the icons: Win+D does not hide it, and it
+    /// never covers another window.
+    pub embed: bool,
     pub width: f64,
     pub height: f64,
     /// Slide out of view when dropped against a screen edge.
@@ -73,6 +76,7 @@ impl Default for WidgetSettings {
             enabled: false,
             layer: Layer::Top,
             opacity: 0.9,
+            embed: false,
             width: 320.0,
             height: 260.0,
             edge_hide: false,

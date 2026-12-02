@@ -26,7 +26,6 @@ use dioxus::desktop::{
     WindowCloseBehaviour,
 };
 use dioxus::prelude::*;
-use todo_core::settings::Layer;
 use windows::Win32::Foundation::HWND;
 
 use crate::{platform, state::App, state::WindowRect, theme};
@@ -119,18 +118,6 @@ impl Kind {
             self,
             Kind::Overview | Kind::Review | Kind::Settings | Kind::QuickAdd
         )
-    }
-
-    /// Widgets may be pinned under other windows; this is their configured stacking.
-    fn layer(self, app: &App) -> Option<Layer> {
-        let widgets = &app.settings.peek().widgets;
-        match self {
-            Kind::Float => Some(widgets.float.layer),
-            Kind::Notes => Some(widgets.notes.layer),
-            Kind::Calendar => Some(widgets.calendar.layer),
-            Kind::Clock => Some(widgets.clock.layer),
-            _ => None,
-        }
     }
 
     fn default_size(self, app: &App) -> (f64, f64) {
@@ -256,14 +243,60 @@ pub fn show(app: &App, kind: Kind) {
     });
 }
 
+// ----- stacking of widgets
+
+/// The settings of a widget window; other windows have none.
+pub fn widget_of(
+    settings: &todo_core::settings::Settings,
+    kind: Kind,
+) -> Option<&todo_core::settings::WidgetSettings> {
+    let widgets = &settings.widgets;
+    match kind {
+        Kind::Float => Some(&widgets.float),
+        Kind::Notes => Some(&widgets.notes),
+        Kind::Calendar => Some(&widgets.calendar),
+        Kind::Clock => Some(&widgets.clock),
+        _ => None,
+    }
+}
+
+/// Put a widget window where its settings say: on the desktop (behind every
+/// other window, and kept when the desktop is shown), or on top, normal, or at
+/// the bottom.
+pub fn apply_stacking(app: &App, window: &DesktopContext, kind: Kind) {
+    // `read`, not `peek`: the effect that calls this has to run again when the
+    // settings change.
+    let (embed, layer) = {
+        let settings = app.settings.read();
+        match widget_of(&settings, kind) {
+            Some(widget) => (widget.embed, widget.layer),
+            None => return,
+        }
+    };
+    let handle = hwnd(window);
+    if embed {
+        if !platform::win32::is_on_desktop(handle) {
+            platform::win32::put_on_desktop(handle);
+        }
+    } else {
+        platform::win32::take_off_desktop(handle);
+        platform::win32::set_layer(handle, layer);
+    }
+}
+
+/// Follow the stacking settings of the current widget window as they change.
+/// Call it from the window's root component.
+pub fn use_stacking(app: App, kind: Kind) {
+    let desktop = use_window();
+    use_effect(move || apply_stacking(&app, &desktop, kind));
+}
+
 fn present(app: &App, window: &DesktopContext, kind: Kind) {
     if kind == Kind::Toast {
         place_toast(app, window);
     }
     window.set_visible(true);
-    if let Some(layer) = kind.layer(app) {
-        platform::win32::set_layer(hwnd(window), layer);
-    }
+    apply_stacking(app, window, kind);
     if kind.wants_focus() {
         window.set_focus();
     }

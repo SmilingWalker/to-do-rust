@@ -9,9 +9,8 @@ use todo_core::weather::{self, glyph, Place};
 
 use crate::{
     components::Icon,
-    platform,
     state::App,
-    windows::{self, hwnd, remember_position, use_key_forwarding, Kind},
+    windows::{self, remember_position, use_key_forwarding, use_stacking, Kind},
 };
 
 #[component]
@@ -20,10 +19,7 @@ pub fn ClockWindow(app: App) -> Element {
     let drag = desktop.clone();
     remember_position(app, "clock");
     use_key_forwarding();
-    use_effect(move || {
-        let layer = app.settings.read().widgets.clock.layer;
-        platform::win32::set_layer(hwnd(&desktop), layer);
-    });
+    use_stacking(app, Kind::Clock);
     // Weather may have gone stale while the widget was hidden.
     use_hook(|| app.refresh_weather(false));
 

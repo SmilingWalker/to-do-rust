@@ -11,7 +11,7 @@ use crate::{
     components::{Checkbox, Icon},
     platform,
     state::App,
-    windows::{self, hwnd, remember_position},
+    windows::{self, hwnd, remember_position, use_stacking},
 };
 
 #[component]
@@ -21,12 +21,8 @@ pub fn FloatWindow(app: App) -> Element {
     let drag = desktop.clone();
     remember_position(app, "float");
 
-    // Follow the stacking setting (top, normal, or pinned to the desktop).
-    let settings = app.settings;
-    use_effect(move || {
-        let layer = settings.read().widgets.float.layer;
-        platform::win32::set_layer(hwnd(&desktop), layer);
-    });
+    // On top, at the bottom, or in the desktop, as the settings say.
+    use_stacking(app, windows::Kind::Float);
     use_hook(move || watch_for_edge(app, for_hook));
 
     let (opacity, only_open, show_all, tag) = {

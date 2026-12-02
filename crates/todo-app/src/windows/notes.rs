@@ -8,9 +8,8 @@ use todo_core::{Color, Date, Id};
 
 use crate::{
     components::Icon,
-    platform,
     state::App,
-    windows::{self, hwnd, remember_position, use_key_forwarding, Kind},
+    windows::{self, remember_position, use_key_forwarding, use_stacking, Kind},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,10 +28,7 @@ pub fn NotesWindow(app: App) -> Element {
     let drag = desktop.clone();
     remember_position(app, "notes");
     use_key_forwarding();
-    use_effect(move || {
-        let layer = app.settings.read().widgets.notes.layer;
-        platform::win32::set_layer(hwnd(&desktop), layer);
-    });
+    use_stacking(app, Kind::Notes);
     // Make sure there is a board to write on.
     use_effect(move || {
         app.current_note_list();

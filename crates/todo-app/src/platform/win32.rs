@@ -17,9 +17,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowRect, SetForegroundWindow,
-    SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, WINDOWPOS, WM_WINDOWPOSCHANGING,
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowRect, PostMessageW,
+    SetForegroundWindow, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+    SC_MINIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
+    WINDOWPOS, WM_APP, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
 };
 
 use todo_core::settings::Layer;
@@ -279,6 +280,95 @@ unsafe extern "system" fn bottom_proc(
     if message == WM_WINDOWPOSCHANGING {
         let change = &mut *(lparam.0 as *mut WINDOWPOS);
         change.hwndInsertAfter = HWND_BOTTOM;
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+// ----- widgets that live on the desktop
+
+/// Id of the subclass that keeps a window on the desktop.
+const DESKTOP_SUBCLASS_ID: usize = 0x7D0B;
+
+/// Posted by the subclass when the window got minimized after all, so that it
+/// is brought back outside of the message that minimized it.
+const WM_BACK_TO_DESKTOP: u32 = WM_APP + 0x501;
+
+/// Windows kept on the desktop, so the subclass can be removed again.
+static ON_DESKTOP: LazyLock<Mutex<HashSet<isize>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn on_desktop() -> MutexGuard<'static, HashSet<isize>> {
+    ON_DESKTOP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn is_on_desktop(hwnd: HWND) -> bool {
+    on_desktop().contains(&(hwnd.0 as isize))
+}
+
+/// Keep the window on the desktop: behind every other window, and unmoved by
+/// "show desktop" (Win+D), which would otherwise minimize it with the rest.
+pub fn put_on_desktop(hwnd: HWND) -> bool {
+    unsafe {
+        unpin_bottom(hwnd);
+        let pinned = SetWindowSubclass(hwnd, Some(desktop_proc), DESKTOP_SUBCLASS_ID, 0).as_bool();
+        if pinned {
+            on_desktop().insert(hwnd.0 as isize);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_BOTTOM),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+        pinned
+    }
+}
+
+pub fn take_off_desktop(hwnd: HWND) {
+    if on_desktop().remove(&(hwnd.0 as isize)) {
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(desktop_proc), DESKTOP_SUBCLASS_ID);
+        }
+    }
+}
+
+unsafe extern "system" fn desktop_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    match message {
+        // "Show desktop" asks every window to minimize. A desktop widget stays.
+        WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_MINIMIZE as usize => return LRESULT(0),
+        // Minimized some other way: come back at once, without taking the focus.
+        WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => {
+            let _ = PostMessageW(Some(hwnd), WM_BACK_TO_DESKTOP, WPARAM(0), LPARAM(0));
+        }
+        WM_BACK_TO_DESKTOP => {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGING => {
+            let change = &mut *(lparam.0 as *mut WINDOWPOS);
+            change.hwndInsertAfter = HWND_BOTTOM;
+        }
+        _ => {}
     }
     DefSubclassProc(hwnd, message, wparam, lparam)
 }

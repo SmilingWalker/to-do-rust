@@ -122,6 +122,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "层级", hint: "置底时只在显示桌面时可见，不挡其他窗口",
                         { layer_choice(&app,  settings.widgets.float.layer,  |settings, layer| settings.widgets.float.layer = layer) }
                     }
+                    Row { title: "嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.float.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.float.embed = on)) }
+                    }
                     Row { title: "透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5",
                             value: "{(settings.widgets.float.opacity * 100.0) as u32}",
@@ -144,6 +147,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "便签层级", hint: String::new(),
                         { layer_choice(&app,  settings.widgets.notes.layer,  |settings, layer| settings.widgets.notes.layer = layer) }
                     }
+                    Row { title: "便签嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.notes.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.notes.embed = on)) }
+                    }
                     Row { title: "便签透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
                             value: "{(settings.widgets.notes.opacity * 100.0) as u32}",
@@ -152,6 +158,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                     Row { title: "日历层级", hint: String::new(),
                         { layer_choice(&app,  settings.widgets.calendar.layer,  |settings, layer| settings.widgets.calendar.layer = layer) }
+                    }
+                    Row { title: "日历嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.calendar.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.calendar.embed = on)) }
                     }
                     Row { title: "日历透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
@@ -174,6 +183,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                     Row { title: "层级", hint: String::new(),
                         { layer_choice(&app,  settings.widgets.clock.layer,  |settings, layer| settings.widgets.clock.layer = layer) }
+                    }
+                    Row { title: "嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.clock.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.clock.embed = on)) }
                     }
                     Row { title: "透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
