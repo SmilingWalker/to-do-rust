@@ -36,8 +36,10 @@ if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $stage -DestinationPath $zip
 # The manifest tells the app what the latest version is; publish it next to the zip
 # and put its address in the settings ("更新信息地址").
-@{ version = $version; url = "<下载地址>/$name.zip"; notes = "" } |
-    ConvertTo-Json | Set-Content (Join-Path $dist "latest.json") -Encoding UTF8
+# Written by hand: PowerShell 5's ConvertTo-Json escapes every non-ASCII
+# character, and Set-Content adds a byte-order mark. This is UTF-8 and readable.
+$manifest = "{`n  `"version`": `"$version`",`n  `"url`": `"<下载地址>/$name.zip`",`n  `"notes`": `"`"`n}`n"
+[IO.File]::WriteAllText((Join-Path $dist "latest.json"), $manifest, (New-Object Text.UTF8Encoding($false)))
 
 "{0:N1} MB  {1}" -f ((Get-Item $exe).Length / 1MB), $exe
 "{0:N1} MB  {1}" -f ((Get-Item $zip).Length / 1MB), $zip
