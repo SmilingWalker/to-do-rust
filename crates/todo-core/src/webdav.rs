@@ -1,7 +1,5 @@
 //! WebDAV sync: a small client and a last-write-wins merge of two stores.
 
-use std::time::Duration;
-
 use crate::store::{MergeReport, Store};
 
 /// Name of the store file on the remote server.
@@ -28,6 +26,19 @@ pub trait Remote {
     fn get(&self, path: &str) -> Result<Option<Vec<u8>>, SyncError>;
     /// Upload a file, creating parent folders as needed.
     fn put(&self, path: &str, bytes: &[u8]) -> Result<(), SyncError>;
+}
+
+/// Turn an HTTP error status into `SyncError`. The agent is configured not to
+/// treat them as errors itself (the weather code wants to see every status).
+fn checked(
+    response: ureq::http::Response<ureq::Body>,
+) -> Result<ureq::http::Response<ureq::Body>, SyncError> {
+    let status = response.status().as_u16();
+    if status >= 400 {
+        Err(map_err(ureq::Error::StatusCode(status)))
+    } else {
+        Ok(response)
+    }
 }
 
 fn map_err(error: ureq::Error) -> SyncError {
@@ -109,10 +120,7 @@ impl WebDavClient {
         }
         path.push('/');
         base.set_path(&path);
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+        let agent = crate::http::agent(std::time::Duration::from_secs(30));
         Ok(WebDavClient {
             agent,
             base,
@@ -148,7 +156,7 @@ impl WebDavClient {
         let request = request
             .body(body)
             .map_err(|e| SyncError::Network(e.to_string()))?;
-        self.agent.run(request).map_err(map_err)
+        self.agent.run(request).map_err(map_err).and_then(checked)
     }
 
     /// Check address, account and folder by listing the folder itself.
@@ -454,5 +462,17 @@ mod tests {
         let bytes = store.to_json();
         let back = Store::parse(bytes.as_bytes()).unwrap();
         assert_eq!(back, store);
+    }
+
+    /// Talks to a real WebDAV server over HTTPS without credentials: the TLS
+    /// handshake must work and the server's refusal must come back as an error.
+    /// Run with `cargo test -p todo-core -- --ignored live`.
+    #[test]
+    #[ignore = "needs network access"]
+    fn live_https_is_refused_cleanly() {
+        let client =
+            WebDavClient::new("https://dav.jianguoyun.com/dav", "nobody", "wrong", "kite").unwrap();
+        let error = client.get(STORE_FILE).unwrap_err();
+        assert!(matches!(error, SyncError::Unauthorized), "got {error}");
     }
 }

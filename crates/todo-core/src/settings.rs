@@ -55,6 +55,9 @@ pub struct WidgetSettings {
     pub layer: Layer,
     /// 0.2 – 1.0
     pub opacity: f32,
+    /// Live in the desktop, behind the icons: Win+D does not hide it, and it
+    /// never covers another window.
+    pub embed: bool,
     pub width: f64,
     pub height: f64,
     /// Slide out of view when dropped against a screen edge.
@@ -73,6 +76,7 @@ impl Default for WidgetSettings {
             enabled: false,
             layer: Layer::Top,
             opacity: 0.9,
+            embed: false,
             width: 320.0,
             height: 260.0,
             edge_hide: false,
@@ -90,6 +94,7 @@ pub struct WidgetsSettings {
     pub float: WidgetSettings,
     pub notes: WidgetSettings,
     pub calendar: WidgetSettings,
+    pub clock: WidgetSettings,
 }
 
 impl Default for WidgetsSettings {
@@ -104,6 +109,11 @@ impl Default for WidgetsSettings {
             calendar: WidgetSettings {
                 width: 420.0,
                 height: 380.0,
+                ..WidgetSettings::default()
+            },
+            clock: WidgetSettings {
+                width: 300.0,
+                height: 360.0,
                 ..WidgetSettings::default()
             },
         }
@@ -155,6 +165,15 @@ impl Default for WebDavSettings {
     }
 }
 
+/// Which place the clock widget reports the weather for. Whether the widget is
+/// shown is `widgets.clock.enabled`, like the other widgets.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherSettings {
+    /// `None` until the user picks a city.
+    pub place: Option<crate::weather::Place>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -178,7 +197,19 @@ pub struct Settings {
     pub widgets: WidgetsSettings,
     /// Keep the overview behind other windows, on the desktop.
     pub overview_on_desktop: bool,
+    /// Move a widget the last few pixels onto a screen edge or next to another
+    /// window when it is dropped close to it.
+    pub snap_widgets: bool,
+    pub weather: WeatherSettings,
     pub webdav: WebDavSettings,
+    /// The model the weekly report is asked for.
+    pub ai: crate::ai::AiSettings,
+    /// The first-run guide was finished or skipped.
+    pub onboarded: bool,
+    /// Where the release manifest is published (see `update.rs`); empty means no checking.
+    pub update_url: String,
+    /// Look for a newer version when the app starts.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -198,7 +229,13 @@ impl Default for Settings {
             main_always_on_top: false,
             widgets: WidgetsSettings::default(),
             overview_on_desktop: false,
+            snap_widgets: true,
+            weather: WeatherSettings::default(),
             webdav: WebDavSettings::default(),
+            ai: crate::ai::AiSettings::default(),
+            onboarded: false,
+            update_url: String::new(),
+            check_updates: true,
         }
     }
 }

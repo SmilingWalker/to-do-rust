@@ -97,6 +97,14 @@ const ICONS: &[(&str, &str)] = &[
         "open",
         r#"<path d="M7 3H3.5a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H12a1 1 0 0 0 1-1V9M9.5 2.5h4v4M13.2 2.8L7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
     ),
+    (
+        "refresh",
+        r#"<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V6h-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    (
+        "location",
+        r#"<path d="M8 1.8a4.6 4.6 0 0 0-4.6 4.6c0 3.2 4.6 7.8 4.6 7.8s4.6-4.6 4.6-7.8A4.6 4.6 0 0 0 8 1.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="6.4" r="1.6"/>"#,
+    ),
 ];
 
 /// A 16x16 icon drawn with `currentColor`.

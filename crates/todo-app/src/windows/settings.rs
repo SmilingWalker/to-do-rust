@@ -8,7 +8,7 @@ use todo_core::settings::{Layer, Settings, Theme};
 use crate::{
     components::{Icon, Switch},
     state::App,
-    windows::{self, remember_position, use_key_forwarding, Kind},
+    windows::{self, clock::CityPicker, remember_position, use_key_forwarding, Kind},
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -122,6 +122,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "层级", hint: "置底时只在显示桌面时可见，不挡其他窗口",
                         { layer_choice(&app,  settings.widgets.float.layer,  |settings, layer| settings.widgets.float.layer = layer) }
                     }
+                    Row { title: "嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.float.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.float.embed = on)) }
+                    }
                     Row { title: "透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5",
                             value: "{(settings.widgets.float.opacity * 100.0) as u32}",
@@ -144,6 +147,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "便签层级", hint: String::new(),
                         { layer_choice(&app,  settings.widgets.notes.layer,  |settings, layer| settings.widgets.notes.layer = layer) }
                     }
+                    Row { title: "便签嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.notes.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.notes.embed = on)) }
+                    }
                     Row { title: "便签透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
                             value: "{(settings.widgets.notes.opacity * 100.0) as u32}",
@@ -153,14 +159,43 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "日历层级", hint: String::new(),
                         { layer_choice(&app,  settings.widgets.calendar.layer,  |settings, layer| settings.widgets.calendar.layer = layer) }
                     }
+                    Row { title: "日历嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.calendar.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.calendar.embed = on)) }
+                    }
                     Row { title: "日历透明度", hint: String::new(),
                         input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
                             value: "{(settings.widgets.calendar.opacity * 100.0) as u32}",
                             oninput: move |evt| change(&app, |settings| settings.widgets.calendar.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
                         }
                     }
+                    Row { title: "小部件自动对齐", hint: "拖到屏幕边缘或另一个窗口旁边时自动贴近、对齐",
+                        Switch { on: settings.snap_widgets, onchange: Callback::new(move |on| change(&app, |settings| settings.snap_widgets = on)) }
+                    }
                     Row { title: "月总览固定在桌面", hint: "总览窗口排在所有窗口之后，只显示桌面时可见",
                         Switch { on: settings.overview_on_desktop, onchange: Callback::new(move |on| change(&app, |settings| settings.overview_on_desktop = on)) }
+                    }
+                }
+
+                section { h2 { "天气时钟" }
+                    p { class: "status", "桌面上常驻的时钟：日期、农历，和所选城市的实时天气与一周预报。天气来自 Met.no 和 wttr.in，不需要注册；每半小时更新一次，只在这个小部件显示时联网。" }
+                    Row { title: "显示天气时钟", hint: String::new(),
+                        Switch { on: settings.widgets.clock.enabled, onchange: Callback::new(move |on| app.set_clock_shown(on)) }
+                    }
+                    Row { title: "层级", hint: String::new(),
+                        { layer_choice(&app,  settings.widgets.clock.layer,  |settings, layer| settings.widgets.clock.layer = layer) }
+                    }
+                    Row { title: "嵌入桌面", hint: "留在桌面上：按 Win+D 显示桌面时不会消失，并且排在所有窗口后面，不挡别的东西",
+                        Switch { on: settings.widgets.clock.embed, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.clock.embed = on)) }
+                    }
+                    Row { title: "透明度", hint: String::new(),
+                        input { r#type: "range", min: "20", max: "100", step: "5", style: "width:180px",
+                            value: "{(settings.widgets.clock.opacity * 100.0) as u32}",
+                            oninput: move |evt| change(&app, |settings| settings.widgets.clock.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
+                        }
+                    }
+                    div { class: "field",
+                        label { "城市" }
+                        CityPicker { app, onpicked: Callback::new(|_| {}) }
                     }
                 }
 
@@ -228,8 +263,45 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                 }
 
+                section { h2 { "AI 周报" }
+                    p { class: "status", "在「周回顾」里让 AI 读一读这一周完成的事，写一份小结。任何 OpenAI 兼容的接口都可以（OpenAI、DeepSeek、智谱、本地 Ollama 等）。密钥用当前 Windows 账户加密保存，只在生成周报时连同这一周的待办记录一起发送。" }
+                    div { class: "field",
+                        label { "接口地址" }
+                        input { r#type: "text", style: INPUT_STYLE, placeholder: "https://api.openai.com/v1", value: "{settings.ai.base_url}",
+                            oninput: move |evt| change(&app, |settings| settings.ai.base_url = evt.value()),
+                        }
+                    }
+                    div { class: "row2",
+                        div { class: "field",
+                            label { "模型" }
+                            input { r#type: "text", style: INPUT_STYLE, placeholder: "gpt-4o-mini", value: "{settings.ai.model}", autocomplete: "off",
+                                oninput: move |evt| change(&app, |settings| settings.ai.model = evt.value()),
+                            }
+                        }
+                        div { class: "field",
+                            label { "API Key" }
+                            // Left empty on purpose: the stored value is encrypted and never shown.
+                            input { r#type: "password", style: INPUT_STYLE, placeholder: if settings.ai.api_key.is_empty() { "sk-…" } else { "已保存，输入可更换" }, autocomplete: "new-password",
+                                oninput: move |evt| change(&app, |settings| settings.ai.api_key = crate::platform::secrets::protect(&evt.value())),
+                            }
+                        }
+                    }
+                }
+
+                section { h2 { "更新" }
+                    p { class: "status", "发布新版本时，在下载地址旁放一个 latest.json（内容是版本号和下载地址，格式见 README）。填上它的地址，程序启动时就会检查有没有新版本；留空则不检查。" }
+                    Row { title: "启动时检查更新", hint: String::new(),
+                        Switch { on: settings.check_updates, onchange: Callback::new(move |on| change(&app, |settings| settings.check_updates = on)) }
+                    }
+                    Row { title: "更新信息地址", hint: "例如 https://example.com/todo-app/latest.json",
+                        input { r#type: "text", style: "{INPUT_STYLE};width:260px", placeholder: "https://", value: "{settings.update_url}",
+                            oninput: move |evt| change(&app, |settings| settings.update_url = evt.value()),
+                        }
+                    }
+                }
+
                 section { h2 { "关于" }
-                    p { class: "status", "待办清单 {VERSION} · 按天规划的桌面待办：浮窗、月总览、便签、番茄钟与 WebDAV 同步。数据保存在本机。" }
+                    p { class: "status", "待办清单 {VERSION} · 按天规划的桌面待办：浮窗、月总览、便签、天气时钟、番茄钟与 WebDAV 同步。数据保存在本机。" }
                 }
                 if !status.read().is_empty() { p { class: "status", "{status.read().clone()}" } }
             }

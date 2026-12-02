@@ -44,6 +44,16 @@ pub fn lunar_text(date: NaiveDate) -> Option<&'static str> {
     }
 }
 
+/// Month and day of the lunar calendar, e.g. "正月初一".
+pub fn full_text(date: NaiveDate) -> Option<String> {
+    let lunar = lunar_of(date)?;
+    Some(format!(
+        "{}{}",
+        month_name(lunar.month, lunar.leap)?,
+        day_name(lunar.day)?
+    ))
+}
+
 /// "二〇二四乙巳、蛇年" style zodiac name for the lunar year the date belongs to.
 pub fn zodiac(date: NaiveDate) -> Option<&'static str> {
     LunisolarDate::from_date(date)
@@ -107,6 +117,12 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn full_text_names_month_and_day() {
+        assert_eq!(full_text(date(2024, 2, 10)).as_deref(), Some("正月初一"));
+        assert_eq!(full_text(date(2024, 2, 11)).as_deref(), Some("正月初二"));
     }
 
     #[test]

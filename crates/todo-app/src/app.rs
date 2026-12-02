@@ -60,8 +60,22 @@ pub fn root() -> Element {
     provide_context(app);
     // Widgets the user keeps on the desktop are there from the start.
     use_hook(|| {
-        if app.settings.peek().widgets.float.enabled {
+        let widgets = app.settings.peek().widgets.clone();
+        if widgets.float.enabled {
             windows::show(&app, windows::Kind::Float);
+        }
+        if widgets.clock.enabled {
+            windows::show(&app, windows::Kind::Clock);
+        }
+    });
+
+    // Now and then a newer release: look once per run, a little after start-up.
+    use_hook(|| app.check_for_updates(false));
+
+    // A new installation has no settings file yet: open the guide.
+    use_hook(|| {
+        if !app.env().paths.settings().exists() {
+            windows::show(&app, windows::Kind::Wizard);
         }
     });
 
@@ -578,9 +592,11 @@ fn MainMenu(app: App) -> Element {
             style: "top:64px; right:16px; min-width:210px",
             onclick: move |evt| evt.stop_propagation(),
             MenuEntry { icon: "calendar", label: "月总览", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Overview); } }
+            MenuEntry { icon: "check", label: "周回顾", hint: "看这周完成了什么", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Review); } }
             MenuEntry { icon: "note", label: "便签", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Notes); } }
             MenuEntry { icon: "float", label: "迷你浮窗", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Float); } }
             MenuEntry { icon: "calendar", label: "桌面日历", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Calendar); } }
+            MenuEntry { icon: "clock", label: "天气时钟", hint: "", onclick: move |_| { app.close_panel(); app.toggle_clock(); } }
             div { class: "menu-sep" }
             MenuEntry { icon: "import", label: "从剪贴板导入", hint: "每行一条", onclick: move |_| { app.close_panel(); app.ui.write().panel = Some(Panel::Import); } }
             MenuEntry { icon: "export", label: "导出本月…", hint: "", onclick: move |_| {
@@ -596,6 +612,8 @@ fn MainMenu(app: App) -> Element {
             }
             div { class: "menu-sep" }
             MenuEntry { icon: "settings", label: "设置", hint: "", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Settings); } }
+            MenuEntry { icon: "sync", label: "检查更新", hint: "", onclick: move |_| { app.close_panel(); app.check_for_updates(true); } }
+            MenuEntry { icon: "more", label: "使用向导", hint: "", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Wizard); } }
             MenuEntry { icon: "more", label: "关于", hint: "", onclick: move |_| {
                 app.close_panel();
                 dioxus::prelude::dioxus_core::spawn_forever(about());

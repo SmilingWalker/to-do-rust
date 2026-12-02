@@ -12,6 +12,10 @@ const PREFIX: &str = "v1:";
 /// Encrypt `plain` for storage. If that fails the value is stored as is, with
 /// no prefix, rather than being lost.
 pub fn protect(plain: &str) -> String {
+    // Nothing typed stays nothing, so "a key is saved" keeps meaning one.
+    if plain.is_empty() {
+        return String::new();
+    }
     let bytes = plain.as_bytes();
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len() as u32,
@@ -150,6 +154,12 @@ mod tests {
         assert!(stored.starts_with("v1:"));
         assert_ne!(stored, "应用密码-p@ss");
         assert_eq!(unprotect(&stored), "应用密码-p@ss");
+    }
+
+    #[test]
+    fn an_empty_secret_stays_empty() {
+        assert_eq!(protect(""), "");
+        assert_eq!(unprotect(""), "");
     }
 
     #[test]

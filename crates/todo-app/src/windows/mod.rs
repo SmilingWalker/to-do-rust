@@ -2,12 +2,15 @@
 //! remembering where the user put them.
 
 pub mod calendar;
+pub mod clock;
 pub mod float;
 pub mod notes;
 pub mod overview;
 pub mod quick_add;
+pub mod review;
 pub mod settings;
 pub mod toast;
+pub mod wizard;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -24,7 +27,6 @@ use dioxus::desktop::{
     WindowCloseBehaviour,
 };
 use dioxus::prelude::*;
-use todo_core::settings::Layer;
 use windows::Win32::Foundation::HWND;
 
 use crate::{platform, state::App, state::WindowRect, theme};
@@ -34,11 +36,17 @@ use crate::{platform, state::App, state::WindowRect, theme};
 pub enum Kind {
     Float,
     Overview,
+    /// The finished work of a week, with figures.
+    Review,
     Settings,
     Notes,
     Calendar,
+    /// The clock with the weather forecast.
+    Clock,
     QuickAdd,
     Toast,
+    /// The first-run guide.
+    Wizard,
 }
 
 impl Kind {
@@ -46,11 +54,14 @@ impl Kind {
         [
             Kind::Float,
             Kind::Overview,
+            Kind::Review,
             Kind::Settings,
             Kind::Notes,
             Kind::Calendar,
+            Kind::Clock,
             Kind::QuickAdd,
             Kind::Toast,
+            Kind::Wizard,
         ]
         .into_iter()
         .find(|kind| kind.key() == key)
@@ -60,11 +71,14 @@ impl Kind {
         match self {
             Kind::Float => "float",
             Kind::Overview => "overview",
+            Kind::Review => "review",
             Kind::Settings => "settings",
             Kind::Notes => "notes",
             Kind::Calendar => "calendar",
+            Kind::Clock => "clock",
             Kind::QuickAdd => "quick-add",
             Kind::Toast => "toast",
+            Kind::Wizard => "wizard",
         }
     }
 
@@ -72,11 +86,14 @@ impl Kind {
         match self {
             Kind::Float => "待办浮窗",
             Kind::Overview => "月总览",
+            Kind::Review => "周回顾",
             Kind::Settings => "设置",
             Kind::Notes => "便签",
             Kind::Calendar => "桌面日历",
+            Kind::Clock => "天气时钟",
             Kind::QuickAdd => "快速添加",
             Kind::Toast => "通知",
+            Kind::Wizard => "使用向导",
         }
     }
 
@@ -84,31 +101,29 @@ impl Kind {
     fn is_widget(self) -> bool {
         matches!(
             self,
-            Kind::Float | Kind::Notes | Kind::Calendar | Kind::QuickAdd | Kind::Toast
+            Kind::Float | Kind::Notes | Kind::Calendar | Kind::Clock | Kind::QuickAdd | Kind::Toast
         )
     }
 
     fn is_resizable(self) -> bool {
         matches!(
             self,
-            Kind::Float | Kind::Notes | Kind::Calendar | Kind::Overview | Kind::Settings
+            Kind::Float
+                | Kind::Notes
+                | Kind::Calendar
+                | Kind::Clock
+                | Kind::Overview
+                | Kind::Review
+                | Kind::Settings
         )
     }
 
     /// Opening it should take the keyboard focus.
     fn wants_focus(self) -> bool {
-        matches!(self, Kind::Overview | Kind::Settings | Kind::QuickAdd)
-    }
-
-    /// Widgets may be pinned under other windows; this is their configured stacking.
-    fn layer(self, app: &App) -> Option<Layer> {
-        let widgets = &app.settings.peek().widgets;
-        match self {
-            Kind::Float => Some(widgets.float.layer),
-            Kind::Notes => Some(widgets.notes.layer),
-            Kind::Calendar => Some(widgets.calendar.layer),
-            _ => None,
-        }
+        matches!(
+            self,
+            Kind::Overview | Kind::Review | Kind::Settings | Kind::QuickAdd | Kind::Wizard
+        )
     }
 
     fn default_size(self, app: &App) -> (f64, f64) {
@@ -117,10 +132,13 @@ impl Kind {
             Kind::Float => (widgets.float.width, widgets.float.height),
             Kind::Notes => (widgets.notes.width, widgets.notes.height),
             Kind::Calendar => (widgets.calendar.width, widgets.calendar.height),
+            Kind::Clock => (widgets.clock.width, widgets.clock.height),
             Kind::Overview => (960.0, 700.0),
+            Kind::Review => (780.0, 640.0),
             Kind::Settings => (680.0, 640.0),
             Kind::QuickAdd => (420.0, 92.0),
             Kind::Toast => (340.0, 100.0),
+            Kind::Wizard => (620.0, 470.0),
         }
     }
 }
@@ -161,8 +179,9 @@ fn config(app: &App, kind: Kind) -> Config {
     if kind.is_widget() {
         builder = builder.with_transparent(true).with_always_on_top(true);
     }
-    builder = match saved {
-        // Ignore a remembered size that would be unusable.
+    builder = match saved.and_then(on_screen) {
+        // Ignore a remembered size that would be unusable, or a spot that is no
+        // longer on any monitor.
         Some(rect) if rect.w >= MIN_WIDTH && rect.h >= MIN_HEIGHT => builder
             .with_position(PhysicalPosition::new(rect.x, rect.y))
             .with_inner_size(PhysicalSize::new(rect.w, rect.h)),
@@ -179,6 +198,18 @@ fn config(app: &App, kind: Kind) -> Config {
         config = config.with_background_color((0, 0, 0, 0));
     }
     config
+}
+
+/// A remembered position, pulled back onto the monitor it was on. A window
+/// that is not on any monitor gets the default position.
+pub fn on_screen(rect: WindowRect) -> Option<WindowRect> {
+    let (x, y) = platform::win32::keep_on_screen(platform::win32::Rect {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x + rect.w as i32,
+        bottom: rect.y + rect.h as i32,
+    })?;
+    Some(WindowRect { x, y, ..rect })
 }
 
 /// Make sure the window exists and is visible.
@@ -208,6 +239,10 @@ pub fn show(app: &App, kind: Kind) {
                     .open
                     .insert(kind, window.clone());
                 present(&app, &window, kind);
+                // A window that came back on screen must not remember being off it.
+                if let Some(rect) = rect_of(&window) {
+                    remember_rect(&app, kind.key(), rect);
+                }
             }
             Err(error) => log::error!("cannot open the {kind:?} window: {error}"),
         }
@@ -215,14 +250,60 @@ pub fn show(app: &App, kind: Kind) {
     });
 }
 
+// ----- stacking of widgets
+
+/// The settings of a widget window; other windows have none.
+pub fn widget_of(
+    settings: &todo_core::settings::Settings,
+    kind: Kind,
+) -> Option<&todo_core::settings::WidgetSettings> {
+    let widgets = &settings.widgets;
+    match kind {
+        Kind::Float => Some(&widgets.float),
+        Kind::Notes => Some(&widgets.notes),
+        Kind::Calendar => Some(&widgets.calendar),
+        Kind::Clock => Some(&widgets.clock),
+        _ => None,
+    }
+}
+
+/// Put a widget window where its settings say: on the desktop (behind every
+/// other window, and kept when the desktop is shown), or on top, normal, or at
+/// the bottom.
+pub fn apply_stacking(app: &App, window: &DesktopContext, kind: Kind) {
+    // `read`, not `peek`: the effect that calls this has to run again when the
+    // settings change.
+    let (embed, layer) = {
+        let settings = app.settings.read();
+        match widget_of(&settings, kind) {
+            Some(widget) => (widget.embed, widget.layer),
+            None => return,
+        }
+    };
+    let handle = hwnd(window);
+    if embed {
+        if !platform::win32::is_on_desktop(handle) {
+            platform::win32::put_on_desktop(handle);
+        }
+    } else {
+        platform::win32::take_off_desktop(handle);
+        platform::win32::set_layer(handle, layer);
+    }
+}
+
+/// Follow the stacking settings of the current widget window as they change.
+/// Call it from the window's root component.
+pub fn use_stacking(app: App, kind: Kind) {
+    let desktop = use_window();
+    use_effect(move || apply_stacking(&app, &desktop, kind));
+}
+
 fn present(app: &App, window: &DesktopContext, kind: Kind) {
     if kind == Kind::Toast {
         place_toast(app, window);
     }
     window.set_visible(true);
-    if let Some(layer) = kind.layer(app) {
-        platform::win32::set_layer(hwnd(window), layer);
-    }
+    apply_stacking(app, window, kind);
     if kind.wants_focus() {
         window.set_focus();
     }
@@ -340,6 +421,11 @@ const MIN_HEIGHT: u32 = 200;
 pub fn remember_position(app: App, key: &'static str) {
     let desktop = use_window();
     let id = desktop.id();
+    if let Some(kind @ (Kind::Float | Kind::Notes | Kind::Calendar | Kind::Clock)) =
+        Kind::from_key(key)
+    {
+        use_hook(|| watch_snap(app, desktop.clone(), kind));
+    }
     use_wry_event_handler(move |event: &Event<_>, _target| match event {
         Event::WindowEvent {
             window_id,
@@ -367,6 +453,68 @@ pub fn remember_position(app: App, key: &'static str) {
         }
         _ => {}
     });
+}
+
+// ----- snapping widgets
+
+/// After a widget is dragged somewhere and let go, line it up with the screen
+/// edge or with another window it was dropped close to.
+fn watch_snap(app: App, desktop: DesktopContext, kind: Kind) {
+    spawn(async move {
+        let handle = hwnd(&desktop);
+        let mut previous: Option<platform::win32::Rect> = None;
+        // The spot the window was last checked at, so it is nudged only once.
+        let mut checked: Option<platform::win32::Rect> = None;
+        loop {
+            tokio::time::sleep(SNAP_POLL).await;
+            let Some(rect) = platform::win32::window_rect(handle) else {
+                continue;
+            };
+            if previous != Some(rect) {
+                previous = Some(rect);
+                checked = None;
+                continue;
+            }
+            // Still for a while: if the button is up, the drag has ended.
+            if checked != Some(rect) && !platform::win32::left_button_down() {
+                checked = Some(rect);
+                try_snap(&app, &desktop, kind, rect);
+            }
+        }
+    });
+}
+
+const SNAP_POLL: Duration = Duration::from_millis(90);
+
+fn try_snap(app: &App, desktop: &DesktopContext, kind: Kind, rect: platform::win32::Rect) {
+    if !app.settings.peek().snap_widgets || !desktop.is_visible() {
+        return;
+    }
+    // Every other window on screen, the main window included.
+    let windows: Vec<DesktopContext> = {
+        let env = app.env();
+        let open = env.windows.borrow();
+        open.open
+            .iter()
+            .filter(|(other, _)| **other != kind)
+            .map(|(_, window)| window.clone())
+            .chain(open.main.iter().cloned())
+            .collect()
+    };
+    let handle = hwnd(desktop);
+    let Some(area) = platform::win32::monitor(handle) else {
+        return;
+    };
+    let lines: Vec<platform::win32::Rect> = windows
+        .iter()
+        .filter(|window| window.is_visible())
+        .filter_map(|window| platform::win32::window_rect(hwnd(window)))
+        .collect();
+    let Some((x, y)) = crate::snap::snap(rect, area, &lines, crate::snap::THRESHOLD) else {
+        return;
+    };
+    let (width, height) = rect.size();
+    platform::win32::move_window(handle, x, y, width, height);
 }
 
 // ----- toast placement
@@ -439,11 +587,14 @@ pub fn WindowRoot(app: App, kind: Kind) -> Element {
         match kind {
             Kind::Float => rsx! { float::FloatWindow { app } },
             Kind::Overview => rsx! { overview::OverviewWindow { app } },
+            Kind::Review => rsx! { review::ReviewWindow { app } },
             Kind::Settings => rsx! { settings::SettingsWindow { app } },
             Kind::Notes => rsx! { notes::NotesWindow { app } },
             Kind::Calendar => rsx! { calendar::CalendarWindow { app } },
+            Kind::Clock => rsx! { clock::ClockWindow { app } },
             Kind::QuickAdd => rsx! { quick_add::QuickAddWindow { app } },
             Kind::Toast => rsx! { toast::ToastWindow { app } },
+            Kind::Wizard => rsx! { wizard::WizardWindow { app } },
         }
     }
 }

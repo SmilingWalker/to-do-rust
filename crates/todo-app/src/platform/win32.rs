@@ -9,19 +9,68 @@ use std::{
 use std::sync::LazyLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, GetAsyncKeyState, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_LBUTTON, VK_MENU,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowRect, SetForegroundWindow,
-    SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, WINDOWPOS, WM_WINDOWPOSCHANGING,
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowRect, PostMessageW,
+    SetForegroundWindow, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+    SC_MINIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
+    WINDOWPOS, WM_APP, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
 };
 
 use todo_core::settings::Layer;
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn a_window_is_pulled_back_into_the_work_area() {
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(
+            pulled_into(rect(100, 100, 780, 1000), area),
+            (100, 100),
+            "already inside"
+        );
+        assert_eq!(
+            pulled_into(rect(1700, 900, 2380, 1800), area),
+            (1240, 140),
+            "hanging off the bottom-right"
+        );
+        assert_eq!(
+            pulled_into(rect(-300, 40, 380, 940), area),
+            (0, 40),
+            "hanging off the left"
+        );
+    }
+
+    #[test]
+    fn a_window_taller_than_the_screen_sits_at_the_top() {
+        let area = rect(0, 40, 1280, 720);
+        assert_eq!(pulled_into(rect(200, 500, 1000, 1500), area), (200, 40));
+    }
+
+    #[test]
+    fn a_position_on_no_monitor_is_rejected() {
+        // Far to the right of every monitor: as if its monitor was unplugged.
+        let off = rect(50_000, 50_000, 50_300, 50_200);
+        assert_eq!(keep_on_screen(off), None);
+    }
+}
 
 /// Id of the subclass that keeps a window at the bottom of the stack.
 const BOTTOM_SUBCLASS_ID: usize = 0x7D0A;
@@ -70,6 +119,53 @@ pub fn monitor(hwnd: HWND) -> Option<Rect> {
             bottom: work.bottom,
         })
     }
+}
+
+/// Where a window last was, nudged so that it is whole on screen: `None` when
+/// it is not on any monitor (the monitor was unplugged, or the screen got
+/// smaller), so the caller starts from the default position instead.
+pub fn keep_on_screen(rect: Rect) -> Option<(i32, i32)> {
+    unsafe {
+        let native = RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        };
+        if MonitorFromRect(&native, MONITOR_DEFAULTTONULL).0.is_null() {
+            return None;
+        }
+        let handle = MonitorFromRect(&native, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..std::mem::zeroed()
+        };
+        if !GetMonitorInfoW(handle, &mut info).as_bool() {
+            return None;
+        }
+        let work = info.rcWork;
+        Some(pulled_into(
+            rect,
+            Rect {
+                left: work.left,
+                top: work.top,
+                right: work.right,
+                bottom: work.bottom,
+            },
+        ))
+    }
+}
+
+/// The top-left corner `rect` has to move to lie inside `area`, keeping its
+/// size. A window larger than the area sits at the area's top-left corner.
+pub fn pulled_into(rect: Rect, area: Rect) -> (i32, i32) {
+    let (width, height) = rect.size();
+    (
+        rect.left
+            .clamp(area.left, (area.right - width).max(area.left)),
+        rect.top
+            .clamp(area.top, (area.bottom - height).max(area.top)),
+    )
 }
 
 pub fn move_window(hwnd: HWND, x: i32, y: i32, width: i32, height: i32) {
@@ -184,6 +280,95 @@ unsafe extern "system" fn bottom_proc(
     if message == WM_WINDOWPOSCHANGING {
         let change = &mut *(lparam.0 as *mut WINDOWPOS);
         change.hwndInsertAfter = HWND_BOTTOM;
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+// ----- widgets that live on the desktop
+
+/// Id of the subclass that keeps a window on the desktop.
+const DESKTOP_SUBCLASS_ID: usize = 0x7D0B;
+
+/// Posted by the subclass when the window got minimized after all, so that it
+/// is brought back outside of the message that minimized it.
+const WM_BACK_TO_DESKTOP: u32 = WM_APP + 0x501;
+
+/// Windows kept on the desktop, so the subclass can be removed again.
+static ON_DESKTOP: LazyLock<Mutex<HashSet<isize>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn on_desktop() -> MutexGuard<'static, HashSet<isize>> {
+    ON_DESKTOP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn is_on_desktop(hwnd: HWND) -> bool {
+    on_desktop().contains(&(hwnd.0 as isize))
+}
+
+/// Keep the window on the desktop: behind every other window, and unmoved by
+/// "show desktop" (Win+D), which would otherwise minimize it with the rest.
+pub fn put_on_desktop(hwnd: HWND) -> bool {
+    unsafe {
+        unpin_bottom(hwnd);
+        let pinned = SetWindowSubclass(hwnd, Some(desktop_proc), DESKTOP_SUBCLASS_ID, 0).as_bool();
+        if pinned {
+            on_desktop().insert(hwnd.0 as isize);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_BOTTOM),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+        pinned
+    }
+}
+
+pub fn take_off_desktop(hwnd: HWND) {
+    if on_desktop().remove(&(hwnd.0 as isize)) {
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(desktop_proc), DESKTOP_SUBCLASS_ID);
+        }
+    }
+}
+
+unsafe extern "system" fn desktop_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    match message {
+        // "Show desktop" asks every window to minimize. A desktop widget stays.
+        WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_MINIMIZE as usize => return LRESULT(0),
+        // Minimized some other way: come back at once, without taking the focus.
+        WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => {
+            let _ = PostMessageW(Some(hwnd), WM_BACK_TO_DESKTOP, WPARAM(0), LPARAM(0));
+        }
+        WM_BACK_TO_DESKTOP => {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGING => {
+            let change = &mut *(lparam.0 as *mut WINDOWPOS);
+            change.hwndInsertAfter = HWND_BOTTOM;
+        }
+        _ => {}
     }
     DefSubclassProc(hwnd, message, wparam, lparam)
 }

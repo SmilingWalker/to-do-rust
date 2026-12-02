@@ -6,6 +6,7 @@ mod components;
 mod export_dialog;
 mod icon_shape;
 mod platform;
+mod snap;
 mod state;
 mod theme;
 mod windows;
@@ -88,7 +89,10 @@ fn main_config(paths: &Paths, settings: &Settings, autostart: bool) -> Config {
         window = window.with_window_icon(Some(icon));
     }
     // A remembered size from a minimized window is useless; start with the default then.
-    if let Some(rect) = remembered.filter(|rect| rect.w >= 200 && rect.h >= 200) {
+    if let Some(rect) = remembered
+        .filter(|rect| rect.w >= 200 && rect.h >= 200)
+        .and_then(windows::on_screen)
+    {
         window = window
             .with_position(PhysicalPosition::new(rect.x, rect.y))
             .with_inner_size(PhysicalSize::new(rect.w.max(400), rect.h.max(480)));
