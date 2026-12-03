@@ -1,43 +1,69 @@
-//! The mini floating list: a few todos always at hand.
+//! The mini floating list: the todos of the day always at hand, on a rounded
+//! card over the desktop. Tick things off, add a line at the bottom, open a
+//! menu on a row, or fold the whole thing up to its title bar.
 
 use std::time::Duration;
 
-use dioxus::desktop::use_window;
-use dioxus::html::input_data::MouseButton;
+use chrono::Duration as Days;
+use dioxus::desktop::tao::dpi::PhysicalSize;
+use dioxus::desktop::{use_window, DesktopContext};
 use dioxus::prelude::*;
-use todo_core::Todo;
+use todo_core::{Date, Id, Todo};
 
 use crate::{
-    components::{Checkbox, Icon},
+    components::{drag::drag_handlers, fields, todo_menu::TodoMenu, Checkbox, Icon},
     platform,
-    state::App,
-    windows::{self, hwnd, remember_position, use_stacking},
+    state::{App, DragPayload, MenuAt, ViewMode},
+    windows::{self, hwnd, remember_float, use_passive, use_stacking, Kind, FRAME},
 };
+
+/// Height of the float's title bar, in logical pixels.
+pub const HEAD: f64 = 46.0;
+
+/// Put the cursor in the add field.
+const FOCUS_ADD: &str = "document.querySelector('.float-add')?.focus()";
 
 #[component]
 pub fn FloatWindow(app: App) -> Element {
     let desktop = use_window();
     let for_hook = desktop.clone();
-    let drag = desktop.clone();
-    remember_position(app, "float");
+    remember_float(app);
 
-    // On top, at the bottom, or in the desktop, as the settings say.
-    use_stacking(app, windows::Kind::Float);
+    // On top, at the bottom, or in the desktop, as the settings say; and out
+    // of the keyboard's way when it is merely clicked.
+    use_stacking(app, Kind::Float);
+    use_passive(app, Kind::Float);
     use_hook(move || watch_for_edge(app, for_hook));
 
-    let (opacity, only_open, show_all, tag) = {
-        let float = &app.settings.read().widgets.float;
+    let (opacity, only_open, show_all, tag, collapsed) = {
+        let settings = app.settings.read();
+        let float = &settings.widgets.float;
         (
             float.opacity,
             float.only_open,
             float.show_all_open,
             float.tag.clone(),
+            float.collapsed,
         )
     };
     let selected = app.ui.read().selected;
     let today = app.today();
-    let todos: Vec<Todo> = app.with_store(|store| {
-        let mut list: Vec<Todo> = if show_all {
+    let (renaming, menu) = {
+        let ui = app.ui.read();
+        (ui.renaming.filter(|_| ui.renaming_in_float), ui.menu)
+    };
+    let left = {
+        let runtime = app.runtime.read();
+        runtime
+            .pomodoro
+            .as_ref()
+            .map(|timer| (timer.ends - runtime.now).num_seconds().max(0))
+    };
+
+    // Everything that could be listed; finished and tagged items are then
+    // hidden as the settings say, so the progress bar still counts them.
+    let base: Vec<Todo> = app.with_store(|store| {
+        if show_all {
             store
                 .all_open(today)
                 .into_iter()
@@ -46,17 +72,28 @@ pub fn FloatWindow(app: App) -> Element {
                 .collect()
         } else {
             store.todos_on(selected).into_iter().cloned().collect()
-        };
-        if only_open {
-            list.retain(|todo| !todo.done);
         }
-        if let Some(tag) = &tag {
-            list.retain(|todo| todo.tags.contains(tag));
-        }
-        list
     });
+    let shown_day = if show_all { None } else { Some(selected) };
+    let todos: Vec<Todo> = base
+        .iter()
+        .filter(|todo| {
+            (!only_open || !todo.done) && tag.as_ref().is_none_or(|t| todo.tags.contains(t))
+        })
+        .cloned()
+        .collect();
+    let total = base.len();
+    let done = base.iter().filter(|todo| todo.done).count();
+    let open_count = total - done;
+    let progress = if total == 0 {
+        0.0
+    } else {
+        done as f32 / total as f32
+    };
     let heading = if show_all {
-        format!("全部未完成 · {}", todos.len())
+        "全部未完成".to_string()
+    } else if selected == today {
+        "今天".to_string()
     } else {
         format!(
             "{} {}",
@@ -64,71 +101,466 @@ pub fn FloatWindow(app: App) -> Element {
             todo_core::Weekday::of(selected).zh()
         )
     };
-    let open_count = todos.iter().filter(|todo| !todo.done).count();
+    // The day a new line goes to.
+    let add_day = if show_all {
+        Some(today)
+    } else {
+        Some(selected)
+    };
+    let mut draft = use_signal(String::new);
+    // The row opened by a click, showing its actions.
+    let opened = use_signal(|| None::<Id>);
+    // Anchors for reordering: the row above, when it is in the same list.
+    let anchors: Vec<Option<Id>> = {
+        let (mut previous, mut last_list) = (None::<Id>, None::<(Option<Id>, Option<Date>)>);
+        todos
+            .iter()
+            .map(|todo| {
+                let list = (todo.parent_id, todo.date);
+                let anchor = if last_list == Some(list) {
+                    previous
+                } else {
+                    None
+                };
+                last_list = Some(list);
+                previous = Some(todo.id);
+                anchor
+            })
+            .collect()
+    };
+    // Dragging the bar moves the window; a click or a double-click still works.
+    let drag = drag_handlers(desktop.clone());
+    let (on_title, on_chevron, on_add, for_focus) = (
+        desktop.clone(),
+        desktop.clone(),
+        desktop.clone(),
+        desktop.clone(),
+    );
+    let on_field_down = desktop.clone();
 
     rsx! {
-        div { class: "card", style: "opacity:{opacity}",
-            div { class: "widget-head",
-                span {
-                    class: "title",
-                    title: "拖动移动浮窗，双击打开主窗口",
-                    onmousedown: move |evt| {
-                        if evt.data().trigger_button() == Some(MouseButton::Primary) {
-                            drag.drag();
+        div {
+            class: "card float key-root",
+            style: "opacity:{opacity}",
+            onkeydown: move |evt| {
+                if evt.data().is_composing() {
+                    return;
+                }
+                let ctrl = evt.data().modifiers().contains(Modifiers::CONTROL);
+                match evt.data().key() {
+                    Key::Escape => windows::hide(&app, Kind::Float),
+                    Key::Character(letter) if ctrl && (letter == "n" || letter == "N") => {
+                        evt.prevent_default();
+                        focus_add(&for_focus);
+                    }
+                    _ => {}
+                }
+            },
+            div { class: "float-head",
+                onmousedown: move |evt| drag.down.call(evt),
+                onmousemove: move |evt| drag.r#move.call(evt),
+                onmouseup: move |evt| drag.up.call(evt),
+                div {
+                    class: "float-title",
+                    title: if collapsed { "点击展开，拖动移动" } else { "拖动移动浮窗，双击打开主窗口" },
+                    onclick: move |_| {
+                        if collapsed {
+                            set_collapsed(&app, &on_title, false);
                         }
                     },
                     ondoubleclick: move |_| windows::show_main(&app),
-                    "{heading}"
+                    span { class: "float-day", "{heading}" }
+                    if collapsed && open_count > 0 { span { class: "badge", "{open_count}" } }
                 }
-                if open_count > 0 { span { class: "badge", "{open_count}" } }
-                button {
-                    class: "icon-btn",
-                    title: "快速添加到今天",
-                    onclick: move |_| windows::show(&app, windows::Kind::QuickAdd),
-                    Icon { name: "plus" }
+                if total > 0 && !collapsed {
+                    div { class: "float-progress", title: "已完成 {done} / {total}",
+                        div { class: "float-progress-fill", style: "width:{progress * 100.0:.0}%" }
+                    }
+                    span { class: "float-count", "{done}/{total}" }
                 }
                 button {
-                    class: "icon-btn",
+                    class: "icon-btn small",
+                    title: if collapsed { "展开" } else { "收起成一条" },
+                    onmousedown: move |evt| evt.stop_propagation(),
+                    onclick: move |_| set_collapsed(&app, &on_chevron, !collapsed),
+                    span { class: if collapsed { "chevron up" } else { "chevron" }, Icon { name: "chevron" } }
+                }
+                if !collapsed {
+                    button {
+                        class: "icon-btn small",
+                        title: "快速添加",
+                        onmousedown: move |evt| evt.stop_propagation(),
+                        onclick: move |_| focus_add(&on_add),
+                        Icon { name: "plus" }
+                    }
+                } else {
+                    button {
+                        class: "icon-btn small",
+                        title: "添加到今天",
+                        onmousedown: move |evt| evt.stop_propagation(),
+                        onclick: move |_| windows::show(&app, Kind::QuickAdd),
+                        Icon { name: "plus" }
+                    }
+                }
+                button {
+                    class: "icon-btn small",
                     title: "打开主窗口",
+                    onmousedown: move |evt| evt.stop_propagation(),
                     onclick: move |_| windows::show_main(&app),
                     Icon { name: "open" }
                 }
                 button {
-                    class: "icon-btn",
-                    title: "隐藏浮窗",
-                    onclick: move |_| windows::hide(&app, windows::Kind::Float),
+                    class: "icon-btn small",
+                    title: "隐藏浮窗（可从托盘或菜单再打开）",
+                    onmousedown: move |evt| evt.stop_propagation(),
+                    onclick: move |_| windows::hide(&app, Kind::Float),
                     Icon { name: "close" }
                 }
             }
-            div { class: "widget-body",
-                if todos.is_empty() {
-                    div { class: "empty", style: "padding:28px 12px", "这里没有待办" }
+            if !collapsed {
+                div { class: "widget-body",
+                    if todos.is_empty() {
+                        div { class: "empty", style: "padding:22px 12px", "这里没有待办" }
+                    }
+                    for (index, todo) in todos.iter().enumerate() {
+                        FloatRow {
+                            key: "{todo.id}",
+                            app,
+                            todo: todo.clone(),
+                            shown_day,
+                            anchor: anchors[index],
+                            renaming: renaming == Some(todo.id),
+                            opened: *opened.read() == Some(todo.id),
+                            set_opened: opened,
+                        }
+                    }
                 }
-                for todo in todos {
-                    {
-                        let id = todo.id;
-                        rsx! {
-                            div {
-                                class: "float-row",
-                                key: "{id}",
-                                title: "双击在主窗口中查看详情",
-                                ondoubleclick: move |_| {
-                                    app.select_day(selected);
-                                    windows::show_main(&app);
-                                    app.open_editor(id);
-                                },
-                                if let Some(color) = todo.color {
-                                    span { class: "bar", style: "background:{color.hex()}" }
-                                }
-                                Checkbox { checked: todo.done, ontoggle: Callback::new(move |_| app.toggle_done(id)) }
-                                span { class: if todo.done { "title done" } else { "title" }, "{todo.title}" }
+                div { class: "float-foot",
+                    input {
+                        class: "float-add",
+                        r#type: "text",
+                        placeholder: "添加待办，回车保存",
+                        initial_value: "",
+                        onmousedown: move |_| windows::activate_input(&on_field_down),
+                        oninput: move |evt| draft.set(evt.value()),
+                        onkeydown: move |evt| {
+                            evt.stop_propagation();
+                            if evt.data().is_composing() {
+                                return;
                             }
+                            match evt.data().key() {
+                                Key::Enter => {
+                                    evt.prevent_default();
+                                    add_line(&app, &mut draft, add_day);
+                                }
+                                Key::Escape => {
+                                    evt.prevent_default();
+                                    if draft.read().is_empty() {
+                                        windows::hide(&app, Kind::Float);
+                                    } else {
+                                        draft.set(String::new());
+                                        fields::set_text(fields::FLOAT_ADD, "");
+                                    }
+                                }
+                                _ => {}
+                            }
+                        },
+                    }
+                    if let Some(left) = left {
+                        button {
+                            class: "pill running",
+                            title: "专注中，点击停止",
+                            onclick: move |_| app.stop_pomodoro(),
+                            Icon { name: "stop" }
+                            span { class: "mono", "{left / 60:02}:{left % 60:02}" }
                         }
                     }
                 }
             }
         }
+        if let Some(at) = menu.filter(|at| at.in_float) {
+            TodoMenu { app, key: "{at.id}", at }
+        }
     }
+}
+
+/// One todo on the card.
+#[component]
+fn FloatRow(
+    app: App,
+    todo: Todo,
+    /// The day the card lists, to tell whether the todo is from another day.
+    shown_day: Option<Date>,
+    /// The row above in the same list, to drop the row after.
+    #[props(default)]
+    anchor: Option<Id>,
+    renaming: bool,
+    opened: bool,
+    set_opened: Signal<Option<Id>>,
+) -> Element {
+    let desktop = use_window();
+    let on_down = desktop.clone();
+    let mut draft = use_signal(|| None::<String>);
+    // 0 = not a drop target, 1 = drop before, 2 = drop after.
+    let mut over = use_signal(|| 0u8);
+    let id = todo.id;
+    let today = app.today();
+    let (original, on_blur) = (todo.title.clone(), todo.title.clone());
+    let drop_class = match *over.read() {
+        1 => "drop-before",
+        2 => "drop-after",
+        _ => "",
+    };
+    let from_other_day = shown_day.is_some_and(|day| todo.date != Some(day)) || todo.done;
+    let (date_text, overdue) = match todo.date {
+        Some(day) => day_label(day, today),
+        None => ("收集箱".to_string(), false),
+    };
+    let remind_text = todo.remind_at.map(|time| time.format("%H:%M").to_string());
+    let repeat_text = todo
+        .repeat
+        .map(|rule| rule.describe(todo.series.map_or(today, |series| series.start)));
+    let locked = todo.is_repeating();
+
+    rsx! {
+        div {
+            class: "float-row",
+            class: if opened { "opened" } else { "" },
+            class: "{drop_class}",
+            draggable: if renaming { "false" } else { "true" },
+            ondragstart: move |_| app.start_drag(DragPayload::Todo(id)),
+            ondragend: move |_| app.end_drag(),
+            ondragover: move |evt| {
+                evt.prevent_default();
+                over.set(if evt.data().element_coordinates().y < 18.0 { 1 } else { 2 });
+            },
+            ondragleave: move |_| over.set(0),
+            ondrop: move |evt| {
+                evt.prevent_default();
+                over.set(0);
+                if let Some(source) = app.dragged_todo().filter(|source| *source != id) {
+                    let before = evt.data().element_coordinates().y < 18.0;
+                    app.reorder_after(source, if before { anchor } else { Some(id) });
+                }
+                app.end_drag();
+            },
+            oncontextmenu: move |evt| {
+                evt.prevent_default();
+                app.close_menu();
+                let point = evt.data().client_coordinates();
+                app.open_menu(MenuAt { id, x: point.x as i32, y: point.y as i32, in_float: true });
+            },
+
+            if let Some(color) = todo.color {
+                span { class: "bar", style: "background:{color.hex()}" }
+            }
+            Checkbox {
+                checked: todo.done,
+                ontoggle: Callback::new(move |_| app.toggle_done(id)),
+            }
+            if renaming {
+                input {
+                    class: "title-input",
+                    initial_value: "{original}",
+                    onmousedown: move |_| windows::activate_input(&on_down),
+                    oninput: move |evt| draft.set(Some(evt.value())),
+                    onkeydown: move |evt| {
+                        evt.stop_propagation();
+                        if evt.data().is_composing() {
+                            return;
+                        }
+                        match evt.data().key() {
+                            Key::Enter => {
+                                evt.prevent_default();
+                                commit(&app, id, draft, &original);
+                                app.stop_rename();
+                            }
+                            Key::Escape => {
+                                evt.prevent_default();
+                                app.stop_rename();
+                            }
+                            _ => {}
+                        }
+                    },
+                    onblur: move |_| {
+                        commit(&app, id, draft, &on_blur);
+                        app.stop_rename();
+                    },
+                    onmounted: move |_| fields::focus_text(".float .title-input", true),
+                }
+            } else {
+                div {
+                    class: "float-text",
+                    onclick: move |_| {
+                        set_opened.set(if opened { None } else { Some(id) });
+                    },
+                    ondoubleclick: move |_| open_in_main(&app, todo.date, id),
+                    span { class: if todo.done { "title done" } else { "title" }, "{todo.title}" }
+                    if !opened {
+                        span { class: "float-meta",
+                            if from_other_day {
+                                span { class: if overdue { "badge late" } else { "badge" }, "{date_text}" }
+                            }
+                            if let Some(text) = remind_text.clone() {
+                                span { class: "badge", Icon { name: "bell" }, "{text}" }
+                            }
+                            if let Some(text) = repeat_text.clone() {
+                                span { class: "badge repeat", Icon { name: "repeat" }, "{text}" }
+                            }
+                        }
+                    }
+                }
+                if !opened {
+                    button {
+                        class: "icon-btn small more",
+                        title: "更多",
+                        onclick: move |evt| {
+                            let point = evt.data().client_coordinates();
+                            app.open_menu(MenuAt {
+                                id,
+                                x: point.x as i32 - 208,
+                                y: point.y as i32 + 14,
+                                in_float: true,
+                            });
+                        },
+                        Icon { name: "more" }
+                    }
+                }
+            }
+        }
+        if opened {
+            div { class: "float-actions",
+                if !todo.description.is_empty() {
+                    p { class: "float-note", "{todo.description}" }
+                }
+                div { class: "chips",
+                    button {
+                        class: "chip",
+                        onclick: move |_| app.toggle_done(id),
+                        if todo.done { "标记未完成" } else { "完成" }
+                    }
+                    MoveChip { app, id, label: "今天", date: Some(today), current: todo.date, locked }
+                    MoveChip { app, id, label: "明天", date: Some(today + Days::days(1)), current: todo.date, locked }
+                    if todo.date.is_some() {
+                        MoveChip { app, id, label: "收集箱", date: None, current: todo.date, locked }
+                    }
+                    button {
+                        class: "chip",
+                        onclick: move |_| open_in_main(&app, todo.date, id),
+                        "详情"
+                    }
+                    button {
+                        class: "chip danger",
+                        onclick: move |_| app.delete_with_confirm(vec![id]),
+                        "删除"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A "move to this day" chip, dimmed when the todo is already there or
+/// cannot be moved.
+#[component]
+fn MoveChip(
+    app: App,
+    id: Id,
+    label: &'static str,
+    date: Option<Date>,
+    current: Option<Date>,
+    locked: bool,
+) -> Element {
+    let here = current == date;
+    rsx! {
+        button {
+            class: if here { "chip on" } else { "chip" },
+            disabled: locked,
+            title: if locked { "重复待办不能改期" } else { "" },
+            onclick: move |_| {
+                if !app.move_todo(id, date) {
+                    app.notify("无法调整日期", "重复的待办不能改期，请先取消重复。".to_string(), false);
+                }
+            },
+            "{label}"
+        }
+    }
+}
+
+fn commit(app: &App, id: Id, draft: Signal<Option<String>>, original: &str) {
+    let typed = draft.with(|draft| {
+        draft
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && *text != original)
+            .map(str::to_string)
+    });
+    if let Some(text) = typed {
+        app.update_todo(id, |t| t.title = text);
+    }
+}
+
+/// Day label of a todo from another day.
+fn day_label(day: Date, today: Date) -> (String, bool) {
+    let label = if day == today {
+        "今天".to_string()
+    } else {
+        format!(
+            "{} {}",
+            todo_core::text::month_day(day),
+            todo_core::Weekday::of(day).zh()
+        )
+    };
+    (label, day < today)
+}
+
+/// Show the todo's details in the main window, on its day.
+fn open_in_main(app: &App, day: Option<Date>, id: Id) {
+    app.close_menu();
+    match day {
+        Some(day) => app.select_day(day),
+        None => app.set_view(ViewMode::Inbox),
+    }
+    windows::show_main(app);
+    app.open_editor(id);
+}
+
+fn add_line(app: &App, draft: &mut Signal<String>, day: Option<Date>) {
+    let title = draft.read().trim().to_string();
+    if title.is_empty() {
+        return;
+    }
+    app.add_todo(todo_core::store::TodoInput {
+        title,
+        date: day,
+        ..todo_core::store::TodoInput::default()
+    });
+    draft.set(String::new());
+    fields::set_text(fields::FLOAT_ADD, "");
+}
+
+/// Bring the float to the keyboard and put the cursor in its add field.
+fn focus_add(desktop: &DesktopContext) {
+    windows::activate_input(desktop);
+    spawn(async move {
+        let _ = dioxus::document::eval(FOCUS_ADD).await;
+    });
+}
+
+/// Fold the float up to its title bar, or open it back to the size it had.
+fn set_collapsed(app: &App, desktop: &DesktopContext, collapsed: bool) {
+    let size = desktop.inner_size();
+    let height = if collapsed {
+        ((HEAD + 2.0 * FRAME) * desktop.scale_factor()) as u32
+    } else {
+        app.env()
+            .rect("float")
+            .map(|rect| rect.h)
+            .unwrap_or(size.height)
+    };
+    desktop.set_inner_size(PhysicalSize::new(size.width, height));
+    app.settings_edit(|settings| settings.widgets.float.collapsed = collapsed);
+    app.save_settings();
 }
 
 /// How close to a screen edge the window must be to slide out of the way.
@@ -138,7 +570,7 @@ const TAB: i32 = 6;
 
 /// Slide the window out of view when it rests against a screen edge, and back
 /// in when the pointer reaches the sliver that was left.
-fn watch_for_edge(app: App, desktop: dioxus::desktop::DesktopContext) {
+fn watch_for_edge(app: App, desktop: DesktopContext) {
     dioxus::prelude::dioxus_core::spawn_forever(async move {
         // Where the window was before it slid away.
         let mut parked: Option<platform::win32::Rect> = None;

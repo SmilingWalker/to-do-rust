@@ -2,14 +2,13 @@
 
 use chrono::Datelike;
 use dioxus::desktop::use_window;
-use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use todo_core::{Color, Date, Id};
 
 use crate::{
-    components::Icon,
+    components::{drag::drag_handlers, fields, Icon},
     state::App,
-    windows::{self, remember_position, use_key_forwarding, use_stacking, Kind},
+    windows::{self, remember_position, use_key_forwarding, use_passive, use_stacking, Kind},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,10 +24,12 @@ struct NoteView {
 #[component]
 pub fn NotesWindow(app: App) -> Element {
     let desktop = use_window();
-    let drag = desktop.clone();
+    let drag = drag_handlers(desktop.clone());
+    let on_down = desktop.clone();
     remember_position(app, "notes");
     use_key_forwarding();
     use_stacking(app, Kind::Notes);
+    use_passive(app, Kind::Notes);
     // Make sure there is a board to write on.
     use_effect(move || {
         app.current_note_list();
@@ -97,11 +98,9 @@ pub fn NotesWindow(app: App) -> Element {
                 span {
                     class: "grip",
                     title: "拖动移动窗口",
-                    onmousedown: move |evt| {
-                        if evt.data().trigger_button() == Some(MouseButton::Primary) {
-                            drag.drag();
-                        }
-                    },
+                    onmousedown: move |evt| drag.down.call(evt),
+                    onmousemove: move |evt| drag.r#move.call(evt),
+                    onmouseup: move |evt| drag.up.call(evt),
                     "⋮⋮"
                 }
                 div { class: "tabs",
@@ -161,8 +160,9 @@ pub fn NotesWindow(app: App) -> Element {
             div { style: "display:flex",
                 input {
                     class: "note-input",
+                    onmousedown: move |_| windows::activate_input(&on_down),
                     placeholder: "写一条便签，回车保存；开头写 [标签] 可以分类",
-                    value: "{draft.read().clone()}",
+                    initial_value: "",
                     oninput: move |evt| draft.set(evt.value()),
                     onkeydown: move |evt| {
                         if evt.data().is_composing() { return; }
@@ -173,6 +173,7 @@ pub fn NotesWindow(app: App) -> Element {
                                     app.add_note(list, &draft.read());
                                 }
                                 draft.set(String::new());
+                                fields::set_text(fields::NOTE, "");
                             }
                             Key::Escape => windows::hide(&app, Kind::Notes),
                             _ => {}

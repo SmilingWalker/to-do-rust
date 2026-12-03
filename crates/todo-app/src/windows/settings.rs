@@ -141,6 +141,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "贴边自动隐藏", hint: "拖到屏幕边缘后收起，鼠标碰到再弹出",
                         Switch { on: settings.widgets.float.edge_hide, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.float.edge_hide = on)) }
                     }
+                    Row { title: "点击时不抢焦点", hint: "点浮窗不会打断正在用的程序，只有点进它的输入框时才取走键盘",
+                        Switch { on: settings.widgets.float.passive, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.float.passive = on)) }
+                    }
                 }
 
                 section { h2 { "便签与桌面日历" }
@@ -221,14 +224,14 @@ pub fn SettingsWindow(app: App) -> Element {
                     }
                     div { class: "field",
                         label { "服务器地址" }
-                        input { r#type: "text", style: INPUT_STYLE, placeholder: "https://dav.jianguoyun.com/dav", value: "{settings.webdav.url}",
+                        input { r#type: "text", style: INPUT_STYLE, placeholder: "https://dav.jianguoyun.com/dav", initial_value: "{settings.webdav.url}",
                             oninput: move |evt| change(&app, |settings| settings.webdav.url = evt.value()),
                         }
                     }
                     div { class: "row2",
                         div { class: "field",
                             label { "账号" }
-                            input { r#type: "text", style: INPUT_STYLE, value: "{settings.webdav.username}", autocomplete: "off",
+                            input { r#type: "text", style: INPUT_STYLE, initial_value: "{settings.webdav.username}", autocomplete: "off",
                                 oninput: move |evt| change(&app, |settings| settings.webdav.username = evt.value()),
                             }
                         }
@@ -243,13 +246,13 @@ pub fn SettingsWindow(app: App) -> Element {
                     div { class: "row2",
                         div { class: "field",
                             label { "同步文件夹（接在地址后面）" }
-                            input { r#type: "text", style: INPUT_STYLE, placeholder: "例如 kite", value: "{settings.webdav.remote_dir}",
+                            input { r#type: "text", style: INPUT_STYLE, placeholder: "例如 kite", initial_value: "{settings.webdav.remote_dir}",
                                 oninput: move |evt| change(&app, |settings| settings.webdav.remote_dir = evt.value()),
                             }
                         }
                         div { class: "field",
                             label { "自动同步（分钟，0 = 只手动同步）" }
-                            input { r#type: "number", min: "0", max: "1440", style: INPUT_STYLE, value: "{settings.webdav.auto_sync_minutes}",
+                            input { r#type: "number", min: "0", max: "1440", style: INPUT_STYLE, initial_value: "{settings.webdav.auto_sync_minutes}",
                                 onchange: move |evt| change(&app, |settings| settings.webdav.auto_sync_minutes = evt.value().parse().unwrap_or(0)),
                             }
                         }
@@ -267,14 +270,14 @@ pub fn SettingsWindow(app: App) -> Element {
                     p { class: "status", "在「周回顾」里让 AI 读一读这一周完成的事，写一份小结。任何 OpenAI 兼容的接口都可以（OpenAI、DeepSeek、智谱、本地 Ollama 等）。密钥用当前 Windows 账户加密保存，只在生成周报时连同这一周的待办记录一起发送。" }
                     div { class: "field",
                         label { "接口地址" }
-                        input { r#type: "text", style: INPUT_STYLE, placeholder: "https://api.openai.com/v1", value: "{settings.ai.base_url}",
+                        input { r#type: "text", style: INPUT_STYLE, placeholder: "https://api.openai.com/v1", initial_value: "{settings.ai.base_url}",
                             oninput: move |evt| change(&app, |settings| settings.ai.base_url = evt.value()),
                         }
                     }
                     div { class: "row2",
                         div { class: "field",
                             label { "模型" }
-                            input { r#type: "text", style: INPUT_STYLE, placeholder: "gpt-4o-mini", value: "{settings.ai.model}", autocomplete: "off",
+                            input { r#type: "text", style: INPUT_STYLE, placeholder: "gpt-4o-mini", initial_value: "{settings.ai.model}", autocomplete: "off",
                                 oninput: move |evt| change(&app, |settings| settings.ai.model = evt.value()),
                             }
                         }
@@ -294,7 +297,7 @@ pub fn SettingsWindow(app: App) -> Element {
                         Switch { on: settings.check_updates, onchange: Callback::new(move |on| change(&app, |settings| settings.check_updates = on)) }
                     }
                     Row { title: "更新信息地址", hint: "例如 https://example.com/todo-app/latest.json",
-                        input { r#type: "text", style: "{INPUT_STYLE};width:260px", placeholder: "https://", value: "{settings.update_url}",
+                        input { r#type: "text", style: "{INPUT_STYLE};width:260px", placeholder: "https://", initial_value: "{settings.update_url}",
                             oninput: move |evt| change(&app, |settings| settings.update_url = evt.value()),
                         }
                     }
@@ -361,7 +364,7 @@ fn hotkey_row(
                 r#type: "text",
                 style: INPUT_STYLE,
                 placeholder: "例如 Ctrl+Alt+K",
-                value: "{value}",
+                initial_value: "{value}",
                 oninput: move |evt| change(&app, |settings| set(settings, Some(evt.value()))),
                 onchange: move |evt| change(&app, |settings| set(settings, if evt.value().trim().is_empty() { None } else { Some(evt.value()) })),
             }

@@ -5,7 +5,10 @@ use std::{cell::RefCell, rc::Rc};
 use dioxus::prelude::*;
 use todo_core::{store::TodoInput, Date, Id};
 
-use crate::state::{AddSlot, App, ViewMode};
+use crate::{
+    components::fields::{self, INLINE_ADD},
+    state::{AddSlot, App, ViewMode},
+};
 
 /// Todos created by this input, each with the anchor that preceded it, so
 /// Backspace on an empty input can take the last one back for re-typing.
@@ -41,10 +44,17 @@ pub fn AddRow(app: App, slot: AddSlot) -> Element {
             ondrop: move |evt| evt.prevent_default(),
             span { class: "check", style: "visibility:hidden" }
             input {
-                value: "{text.read().clone()}",
+                // Not bound to the signal: see `components::fields`.
+                initial_value: "",
                 placeholder: hint,
                 oninput: move |evt| text.set(evt.value()),
                 onkeydown: move |evt| {
+                    // Keys typed here must not reach the list shortcuts;
+                    // the Ctrl ones (new todo, switch view) still do.
+                    if evt.data().modifiers().contains(Modifiers::CONTROL) {
+                        return;
+                    }
+                    evt.stop_propagation();
                     if evt.data().is_composing() {
                         return;
                     }
@@ -111,6 +121,7 @@ fn submit(
     history.borrow_mut().push((id, *after.peek()));
     after.set(Some(id));
     text.set(String::new());
+    fields::set_text(INLINE_ADD, "");
     app.ui_edit(|ui| ui.last_added = Some(id));
     // Shift+Enter (or Tab) on a top-level todo starts adding its sub-todos.
     if as_child && slot.parent.is_none() {
@@ -141,6 +152,7 @@ fn take_back(app: App, mut text: Signal<String>, mut after: Signal<Option<Id>>, 
         // A todo that grew sub-todos is left alone.
         Some(title) if !has_children => {
             app.delete_todos(&[last]);
+            fields::set_text(INLINE_ADD, &title);
             text.set(title);
             after.set(anchor);
             let previous = history.borrow().last().map(|(id, _)| *id);

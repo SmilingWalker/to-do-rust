@@ -3,23 +3,23 @@
 
 use chrono::{Datelike, Local};
 use dioxus::desktop::use_window;
-use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use todo_core::weather::{self, glyph, Place};
 
 use crate::{
-    components::Icon,
+    components::{drag::drag_handlers, Icon},
     state::App,
-    windows::{self, remember_position, use_key_forwarding, use_stacking, Kind},
+    windows::{self, remember_position, use_key_forwarding, use_passive, use_stacking, Kind},
 };
 
 #[component]
 pub fn ClockWindow(app: App) -> Element {
     let desktop = use_window();
-    let drag = desktop.clone();
+    let drag = drag_handlers(desktop.clone());
     remember_position(app, "clock");
     use_key_forwarding();
     use_stacking(app, Kind::Clock);
+    use_passive(app, Kind::Clock);
     // Weather may have gone stale while the widget was hidden.
     use_hook(|| app.refresh_weather(false));
 
@@ -115,11 +115,9 @@ pub fn ClockWindow(app: App) -> Element {
                 span {
                     class: "title",
                     title: "拖动移动窗口",
-                    onmousedown: move |evt| {
-                        if evt.data().trigger_button() == Some(MouseButton::Primary) {
-                            drag.drag();
-                        }
-                    },
+                    onmousedown: move |evt| drag.down.call(evt),
+                    onmousemove: move |evt| drag.r#move.call(evt),
+                    onmouseup: move |evt| drag.up.call(evt),
                     "天气时钟"
                 }
                 button {
@@ -212,6 +210,8 @@ fn short_name(place: &Place) -> &str {
 /// Search for a city and pick one.
 #[component]
 pub fn CityPicker(app: App, onpicked: Callback<()>) -> Element {
+    let desktop = use_window();
+    let on_down = desktop.clone();
     let mut query = use_signal(String::new);
     let mut results = use_signal(Vec::<Place>::new);
     let mut busy = use_signal(|| false);
@@ -246,7 +246,8 @@ pub fn CityPicker(app: App, onpicked: Callback<()>) -> Element {
                 input {
                     r#type: "text",
                     placeholder: "输入城市名，如 杭州、厦门",
-                    value: "{query}",
+                    initial_value: "",
+                    onmousedown: move |_| windows::activate_input(&on_down),
                     oninput: move |evt| query.set(evt.value()),
                     onkeydown: move |evt| {
                         if evt.data().key() == Key::Enter {

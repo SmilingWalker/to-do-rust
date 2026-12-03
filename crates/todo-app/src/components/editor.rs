@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use todo_core::{Color, Date, End, Freq, Id, RepeatRule, Weekday, Weekdays};
 
 use crate::{
-    components::{Icon, Switch},
+    components::{fields, Icon, Switch},
     state::App,
 };
 
@@ -182,6 +182,9 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
     let first_carry = todo.auto_carry.unwrap_or(true);
     let first_repeat = todo.repeat;
 
+    // Shown once when the fields mount; after that the page owns the text
+    // (see `components::fields`).
+    let (init_date, init_remind) = (first_date.clone(), first_remind.clone());
     let mut title = use_signal(move || first_title.clone());
     let mut description = use_signal(move || first_note.clone());
     let mut color = use_signal(|| todo.color);
@@ -247,13 +250,21 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
             class: "popover editor",
             style: "left:50%; bottom:16px; transform:translateX(-50%)",
             onclick: move |evt| evt.stop_propagation(),
+            // Keys typed here must not reach the list shortcuts, except Escape,
+            // which closes the editor.
+            onkeydown: move |evt| {
+                evt.stop_propagation();
+                if evt.data().key() == Key::Escape && !evt.data().is_composing() {
+                    app.close_panel();
+                }
+            },
 
             div { class: "field",
                 label { r#for: "editor-title", "标题" }
                 input {
                     id: "editor-title",
                     r#type: "text",
-                    value: "{title.read().clone()}",
+                    initial_value: "{todo.title}",
                     oninput: move |evt| title.set(evt.value()),
                     onkeydown: move |evt| {
                         if evt.data().key() == Key::Enter && !evt.data().is_composing() {
@@ -267,7 +278,7 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
                 label { r#for: "editor-note", "描述" }
                 textarea {
                     id: "editor-note",
-                    value: "{description.read().clone()}",
+                    initial_value: "{todo.description}",
                     placeholder: "补充说明（可选）",
                     oninput: move |evt| description.set(evt.value()),
                 }
@@ -295,8 +306,9 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
                     label { "日期" }
                     div { class: "inline",
                         input {
+                            id: "editor-date",
                             r#type: "date",
-                            value: "{date.read().clone()}",
+                            initial_value: "{init_date}",
                             disabled: locked,
                             title: if locked { "重复待办不能改期" } else { "" },
                             oninput: move |evt| date.set(evt.value()),
@@ -304,14 +316,20 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
                         button {
                             class: "btn small",
                             disabled: locked,
-                            onclick: move |_| date.set(today_text.clone()),
+                            onclick: move |_| {
+                                date.set(today_text.clone());
+                                fields::set_text("#editor-date", &today_text);
+                            },
                             "今天"
                         }
                         button {
                             class: "btn small",
                             disabled: locked,
                             title: "移到收集箱（不设日期）",
-                            onclick: move |_| date.set(String::new()),
+                            onclick: move |_| {
+                                date.set(String::new());
+                                fields::set_text("#editor-date", "");
+                            },
                             "收集箱"
                         }
                     }
@@ -319,8 +337,9 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
                 div { class: "field",
                     label { "提醒" }
                     input {
+                        id: "editor-time",
                         r#type: "time",
-                        value: "{remind.read().clone()}",
+                        initial_value: "{init_remind}",
                         oninput: move |evt| remind.set(evt.value()),
                     }
                 }
@@ -404,8 +423,9 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
                     input {
                         r#type: "text",
                         style: "width:110px;height:26px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);outline:none",
+                        class: "tag-input",
                         placeholder: "加标签，回车",
-                        value: "{tag_input.read().clone()}",
+                        initial_value: "",
                         oninput: move |evt| tag_input.set(evt.value()),
                         onkeydown: move |evt| {
                             if evt.data().key() == Key::Enter && !evt.data().is_composing() {
@@ -415,6 +435,7 @@ pub fn TodoEditor(app: App, id: Id) -> Element {
                                     tags.write().push(tag);
                                 }
                                 tag_input.set(String::new());
+                                fields::set_text(".tag-input", "");
                             }
                         },
                     }

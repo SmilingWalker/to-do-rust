@@ -82,8 +82,16 @@ fn main_config(paths: &Paths, settings: &Settings, autostart: bool) -> Config {
         .with_title(app::APP_NAME)
         .with_decorations(false)
         .with_resizable(true)
-        .with_min_inner_size(LogicalSize::new(400.0, 480.0))
-        .with_inner_size(LogicalSize::new(680.0, 900.0));
+        // The page draws a rounded card with a transparent margin around it.
+        .with_transparent(true)
+        .with_min_inner_size(LogicalSize::new(
+            400.0 + 2.0 * windows::FRAME,
+            480.0 + 2.0 * windows::FRAME,
+        ))
+        .with_inner_size(LogicalSize::new(
+            680.0 + 2.0 * windows::FRAME,
+            900.0 + 2.0 * windows::FRAME,
+        ));
     let (rgba, width, height) = icon_shape::icon_rgba(32);
     if let Ok(icon) = dioxus::desktop::tao::window::Icon::from_rgba(rgba, width, height) {
         window = window.with_window_icon(Some(icon));
@@ -103,6 +111,7 @@ fn main_config(paths: &Paths, settings: &Settings, autostart: bool) -> Config {
     }
     Config::new()
         .with_window(window)
+        .with_background_color((0, 0, 0, 0))
         .with_close_behaviour(WindowCloseBehaviour::WindowHides)
         .with_exits_when_last_window_closes(false)
         .with_tray_icon_show_window_on_click(false)
@@ -168,8 +177,14 @@ fn abort(title: &str, detail: &str) -> ! {
 /// state, so it ends with a message instead of hanging.
 fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
     let message = info.to_string();
-    log::error!("panic: {message}");
-    if std::thread::current().name() == Some("main") {
+    let thread = std::thread::current();
+    log::error!(
+        "panic on {:?}: {message}
+{}",
+        thread.name(),
+        std::backtrace::Backtrace::force_capture()
+    );
+    if thread.name() == Some("main") {
         let _ = rfd::MessageDialog::new()
             .set_title("程序出错了")
             .set_description(format!(

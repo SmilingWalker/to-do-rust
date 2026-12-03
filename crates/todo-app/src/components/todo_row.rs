@@ -1,12 +1,15 @@
-//! One todo in a list: tick box, title, badges and hover actions.
+//! One todo in a list: tick box, title, badges and a "more" button.
+//!
+//! A click selects the row (the keyboard then works on it), a double-click
+//! renames it in place, a right-click opens its menu.
 
 use chrono::NaiveTime;
 use dioxus::prelude::*;
 use todo_core::{Id, Todo};
 
 use crate::{
-    components::{add_row::AddRow, Checkbox, Icon, Tags},
-    state::{AddSlot, App, DragPayload},
+    components::{add_row::AddRow, fields, Checkbox, Icon, Tags},
+    state::{AddSlot, App, DragPayload, MenuAt},
 };
 
 #[component]
@@ -23,16 +26,21 @@ pub fn TodoRow(
     /// Day label in the "all open" view, and whether that day is overdue.
     #[props(default)]
     date_label: Option<(String, bool)>,
+    /// The keyboard works on this row.
+    #[props(default)]
+    selected: bool,
 ) -> Element {
-    let mut editing = use_signal(|| false);
-    let mut draft = use_signal(String::new);
+    // Typed so far, `None` until the user changes the title.
+    let mut draft = use_signal(|| None::<String>);
     // 0 = not a drop target, 1 = drop before, 2 = drop after.
     let mut over = use_signal(|| 0u8);
     let id = todo.id;
-    let title = todo.title.clone();
-    let parent_id = todo.parent_id;
+    let (original, on_blur) = (todo.title.clone(), todo.title.clone());
 
-    let is_editing = *editing.read();
+    let renaming = {
+        let ui = app.ui.read();
+        ui.renaming == Some(id) && !ui.renaming_in_float
+    };
     let drop_class = match *over.read() {
         1 => "drop-before",
         2 => "drop-after",
@@ -73,8 +81,15 @@ pub fn TodoRow(
     rsx! {
         div {
             class: if child { "row child" } else { "row" },
+            class: if selected { "selected" } else { "" },
             class: "{drop_class}",
-            draggable: if is_editing { "false" } else { "true" },
+            draggable: if renaming { "false" } else { "true" },
+            onclick: move |_| app.select_todo(id),
+            oncontextmenu: move |evt| {
+                evt.prevent_default();
+                let point = evt.data().client_coordinates();
+                app.open_menu(MenuAt { id, x: point.x as i32, y: point.y as i32, in_float: false });
+            },
             ondragstart: move |_| app.start_drag(DragPayload::Todo(id)),
             ondragend: move |_| app.end_drag(),
             ondragover: move |evt| {
@@ -107,51 +122,46 @@ pub fn TodoRow(
                 ontoggle: Callback::new(move |_| app.toggle_done(id)),
             }
 
-            if is_editing {
+            if renaming {
                 input {
                     class: "title-input",
-                    value: "{draft.read().clone()}",
-                    oninput: move |evt| draft.set(evt.value()),
+                    // Starts with the current title; see `components::fields`.
+                    initial_value: "{original}",
+                    oninput: move |evt| draft.set(Some(evt.value())),
                     onkeydown: move |evt| {
+                        // Keys typed here must not reach the list shortcuts;
+                        // the Ctrl ones (new todo, switch view) still do.
+                        if evt.data().modifiers().contains(Modifiers::CONTROL) {
+                            return;
+                        }
+                        evt.stop_propagation();
                         if evt.data().is_composing() {
                             return;
                         }
                         match evt.data().key() {
                             Key::Enter => {
                                 evt.prevent_default();
-                                commit_edit(app, id, draft, editing);
-                                // Keep adding below the todo that was just being typed.
-                                if app.ui.read().last_added == Some(id) {
-                                    app.ui_edit(|ui| ui.adding = Some(AddSlot { parent: parent_id, after: Some(id) }));
-                                }
+                                commit_edit(app, id, draft, &original);
+                                app.stop_rename();
                             }
                             Key::Escape => {
-                                evt.stop_propagation();
-                                editing.set(false);
+                                evt.prevent_default();
+                                app.stop_rename();
                             }
                             _ => {}
                         }
                     },
-                    onblur: move |_| commit_edit(app, id, draft, editing),
-                    onmounted: move |evt| {
-                        let input = evt.data();
-                        spawn(async move {
-                            let _ = input.set_focus(true).await;
-                        });
+                    onblur: move |_| {
+                        commit_edit(app, id, draft, &on_blur);
+                        app.stop_rename();
                     },
+                    onmounted: move |_| fields::focus_text(fields::TITLE, true),
                 }
             } else {
                 span {
                     class: if todo.done { "title done" } else { "title" },
-                    title: "单击编辑标题，右键查看详情",
-                    onclick: move |_| {
-                        draft.set(title.clone());
-                        editing.set(true);
-                    },
-                    oncontextmenu: move |evt| {
-                        evt.prevent_default();
-                        app.open_editor(id);
-                    },
+                    title: "单击选中，双击重命名，右键更多",
+                    ondoubleclick: move |_| app.start_rename(id),
                     "{todo.title}"
                 }
                 span {
@@ -174,21 +184,17 @@ pub fn TodoRow(
                     class: "actions",
                     button {
                         class: "icon-btn",
-                        title: "详情（颜色、提醒、重复）",
-                        onclick: move |_| app.open_editor(id),
+                        title: "更多",
+                        onclick: move |evt| {
+                            let point = evt.data().client_coordinates();
+                            app.open_menu(MenuAt {
+                                id,
+                                x: point.x as i32 - 200,
+                                y: point.y as i32 + 14,
+                                in_float: false,
+                            });
+                        },
                         Icon { name: "more" }
-                    }
-                    button {
-                        class: "icon-btn",
-                        title: "添加子待办",
-                        onclick: move |_| app.ui_edit(|ui| ui.adding = Some(AddSlot { parent: Some(id), after: None })),
-                        Icon { name: "plus" }
-                    }
-                    button {
-                        class: "icon-btn",
-                        title: "删除",
-                        onclick: move |_| app.delete_with_confirm(vec![id]),
-                        Icon { name: "trash" }
                     }
                 }
             }
@@ -196,13 +202,19 @@ pub fn TodoRow(
 
         if !todo.collapsed {
             for (sub, grandchildren, anchor) in sub_rows {
-                TodoRow {
-                    key: "{sub.id}",
-                    app,
-                    todo: sub,
-                    sub_todos: grandchildren,
-                    child: true,
-                    anchor,
+                {
+                    let selected = app.ui.read().cursor == Some(sub.id);
+                    rsx! {
+                        TodoRow {
+                            key: "{sub.id}",
+                            app,
+                            todo: sub,
+                            sub_todos: grandchildren,
+                            child: true,
+                            anchor,
+                            selected,
+                        }
+                    }
                 }
             }
         }
@@ -215,14 +227,18 @@ pub fn TodoRow(
     }
 }
 
-/// Store the edited title unless it is empty or unchanged, then close the input.
-fn commit_edit(app: App, id: Id, draft: Signal<String>, mut editing: Signal<bool>) {
-    let text = draft.read().trim().to_string();
-    let unchanged = app.with_store(|store| store.get(id).is_some_and(|t| t.title == text));
-    if !text.is_empty() && !unchanged {
-        app.update_todo(id, |t| t.title = text.clone());
+/// Store the edited title unless it is empty or unchanged.
+fn commit_edit(app: App, id: Id, draft: Signal<Option<String>>, original: &str) {
+    let typed = draft.with(|draft| {
+        draft
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && *text != original)
+            .map(str::to_string)
+    });
+    if let Some(text) = typed {
+        app.update_todo(id, |t| t.title = text);
     }
-    editing.set(false);
 }
 
 fn time_label(time: NaiveTime) -> String {

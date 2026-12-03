@@ -3,7 +3,11 @@
 pub mod add_row;
 pub mod countdowns;
 pub mod date_strip;
+pub mod drag;
 pub mod editor;
+pub mod fields;
+pub mod quick_bar;
+pub mod todo_menu;
 pub mod todo_row;
 
 use dioxus::prelude::*;
@@ -44,6 +48,35 @@ const ICONS: &[(&str, &str)] = &[
     (
         "more",
         r#"<circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/>"#,
+    ),
+    (
+        "pencil",
+        r#"<path d="M10.3 2.9l2.8 2.8-7.6 7.6-3.4.6.6-3.4zM9.2 4l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    (
+        "chevron",
+        r#"<path d="M4.5 6.5L8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    (
+        "back",
+        r#"<path d="M11.5 4.5L8 8l3.5 3.5M6.5 4.5L3 8l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+    ),
+    ("play", r#"<path d="M5 3.2v9.6l7.2-4.8z"/>"#),
+    (
+        "timer",
+        r#"<circle cx="8" cy="8.6" r="5.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5.6v3l2 1.3M6.4 1.4h3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+    ),
+    (
+        "sun",
+        r#"<circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#,
+    ),
+    (
+        "inbox",
+        r#"<path d="M2.5 8.5h3l1 1.8h3l1-1.8h3M2.5 8.5l1.4-5h8.2l1.4 5v4.2h-11z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>"#,
+    ),
+    (
+        "layers",
+        r#"<path d="M8 2.2l6 3.2-6 3.2-6-3.2zM2.6 8.6L8 11.5l5.4-2.9M2.6 11.2L8 14.1l5.4-2.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>"#,
     ),
     (
         "left",

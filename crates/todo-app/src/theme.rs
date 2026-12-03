@@ -1,4 +1,5 @@
-//! Colors of the two themes. The icon lives in `icon_shape.rs`.
+//! Colors of the two themes, and the shape (radii, shadows) they share.
+//! The icon lives in `icon_shape.rs`.
 
 /// A `:root { … }` rule with the custom properties of the active theme.
 pub fn vars(dark: bool) -> &'static str {
@@ -11,18 +12,24 @@ pub fn vars(dark: bool) -> &'static str {
 
 const LIGHT_VARS: &str = " \
     :root { color-scheme: light; \
-    --bg:#ffffff; --panel:#f2f3f5; --panel-2:#ffffff; --panel-3:#e8eaee; \
-    --text:#1f2329; --text-2:#4e5969; --text-3:#86909c; --border:#e5e6eb; \
-    --primary:#16a34a; --primary-soft:#e8f7ee; --warn:#d97706; --warn-soft:#fdf3e3; --danger:#dc2626; \
-    --hover:#e8eaee; --shadow:0 6px 24px rgba(0,0,0,.16); --titlebar:#f7f8fa; \
-    --glass:rgba(255,255,255,.86); --glass-border:rgba(0,0,0,.08); } \
+    --bg:#f3f4f6; --panel:#ffffff; --panel-2:#ffffff; --panel-3:#e8eaee; \
+    --text:#1f2329; --text-2:#4e5969; --text-3:#86909c; --border:#e3e5ea; \
+    --primary:#16a34a; --primary-soft:#e6f6ec; --warn:#d97706; --warn-soft:#fdf3e3; --danger:#dc2626; \
+    --hover:#eef0f3; --ring-color:rgba(22,163,74,.22); \
+    --glass:rgba(255,255,255,.86); --glass-border:rgba(15,23,42,.10); \
+    --r-xl:20px; --r-lg:16px; --r-md:12px; --r-sm:10px; --r-xs:8px; \
+    --shadow:0 10px 30px rgba(15,23,42,.16), 0 2px 8px rgba(15,23,42,.08); \
+    --shadow-card:0 14px 40px rgba(15,23,42,.16), 0 2px 8px rgba(15,23,42,.06); } \
 ";
 
 const DARK_VARS: &str = " \
     :root { color-scheme: dark; \
-    --bg:#0f1115; --panel:#1b1f27; --panel-2:#22262f; --panel-3:#2b3039; \
-    --text:#e6e8eb; --text-2:#a9afb8; --text-3:#6b7280; --border:#262b34; \
+    --bg:#1a1d24; --panel:#222630; --panel-2:#262b35; --panel-3:#303641; \
+    --text:#e6e8eb; --text-2:#a9afb8; --text-3:#737a86; --border:#2f3540; \
     --primary:#22c55e; --primary-soft:#12331f; --warn:#f59e0b; --warn-soft:#332711; --danger:#ef4444; \
-    --hover:#262b34; --shadow:0 6px 24px rgba(0,0,0,.55); --titlebar:#15181e; \
-    --glass:rgba(20,24,32,.80); --glass-border:rgba(255,255,255,.08); } \
+    --hover:#282d37; --ring-color:rgba(34,197,94,.30); \
+    --glass:rgba(20,24,32,.82); --glass-border:rgba(255,255,255,.09); \
+    --r-xl:20px; --r-lg:16px; --r-md:12px; --r-sm:10px; --r-xs:8px; \
+    --shadow:0 12px 32px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.4); \
+    --shadow-card:0 16px 44px rgba(0,0,0,.6), 0 2px 8px rgba(0,0,0,.4); } \
 ";

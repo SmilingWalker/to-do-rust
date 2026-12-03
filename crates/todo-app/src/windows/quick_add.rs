@@ -46,7 +46,7 @@ pub fn QuickAddWindow(app: App) -> Element {
                 class: "note-input",
                 style: "margin:0;width:100%",
                 placeholder: "{placeholder}",
-                value: "{text.read().clone()}",
+                initial_value: "",
                 oninput: move |evt| text.set(evt.value()),
                 onkeydown: move |evt| {
                     if evt.data().is_composing() {
@@ -65,6 +65,7 @@ pub fn QuickAddWindow(app: App) -> Element {
                                 });
                             }
                             text.set(String::new());
+                            crate::components::fields::set_text("input", "");
                             windows::hide(&app, Kind::QuickAdd);
                         }
                         Key::Escape => windows::hide(&app, Kind::QuickAdd),
