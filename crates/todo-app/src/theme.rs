@@ -1,5 +1,10 @@
 //! Colors of the two themes, and the shape (radii, shadows) they share.
 //! The icon lives in `icon_shape.rs`.
+//!
+//! Every window is transparent with a margin of `windows::FRAME` (10 logical
+//! pixels) around its card, so the shadows have to fade out within that
+//! margin: a bigger one is cut off at the window edge, as a faint dark
+//! rectangle around the card.
 
 /// A `:root { … }` rule with the custom properties of the active theme.
 pub fn vars(dark: bool) -> &'static str {
@@ -18,8 +23,8 @@ const LIGHT_VARS: &str = " \
     --hover:#eef0f3; --ring-color:rgba(22,163,74,.22); \
     --glass:rgba(255,255,255,.86); --glass-border:rgba(15,23,42,.10); \
     --r-xl:20px; --r-lg:16px; --r-md:12px; --r-sm:10px; --r-xs:8px; \
-    --shadow:0 10px 30px rgba(15,23,42,.16), 0 2px 8px rgba(15,23,42,.08); \
-    --shadow-card:0 14px 40px rgba(15,23,42,.16), 0 2px 8px rgba(15,23,42,.06); } \
+    --shadow:0 2px 6px rgba(15,23,42,.12), 0 6px 14px rgba(15,23,42,.10); \
+    --shadow-card:0 1px 2px rgba(15,23,42,.10), 0 4px 10px rgba(15,23,42,.12); } \
 ";
 
 const DARK_VARS: &str = " \
@@ -30,6 +35,6 @@ const DARK_VARS: &str = " \
     --hover:#282d37; --ring-color:rgba(34,197,94,.30); \
     --glass:rgba(20,24,32,.82); --glass-border:rgba(255,255,255,.09); \
     --r-xl:20px; --r-lg:16px; --r-md:12px; --r-sm:10px; --r-xs:8px; \
-    --shadow:0 12px 32px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.4); \
-    --shadow-card:0 16px 44px rgba(0,0,0,.6), 0 2px 8px rgba(0,0,0,.4); } \
+    --shadow:0 2px 6px rgba(0,0,0,.45), 0 6px 14px rgba(0,0,0,.35); \
+    --shadow-card:0 1px 2px rgba(0,0,0,.5), 0 4px 10px rgba(0,0,0,.30); } \
 ";
