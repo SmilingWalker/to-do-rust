@@ -31,6 +31,14 @@ pub fn CountdownPanel(app: App) -> Element {
             class: "popover",
             style: "top:64px; right:16px; width:340px",
             onclick: move |evt| evt.stop_propagation(),
+            // Keys typed here must not reach the list shortcuts, except Escape,
+            // which closes the panel.
+            onkeydown: move |evt| {
+                evt.stop_propagation();
+                if evt.data().key() == Key::Escape && !evt.data().is_composing() {
+                    app.close_panel();
+                }
+            },
 
             if list.is_empty() {
                 p { class: "status", style: "margin:6px 10px 10px", "还没有倒计时。添加一个（比如“下班 18:00”），主窗口会显示还剩多久。" }
@@ -69,7 +77,7 @@ pub fn CountdownPanel(app: App) -> Element {
                     input {
                         r#type: "text",
                         placeholder: "事项名称，如：下班",
-                        value: "{name.read().clone()}",
+                        initial_value: "",
                         oninput: move |evt| name.set(evt.value()),
                         onkeydown: move |evt| {
                             if evt.data().key() == Key::Enter && !evt.data().is_composing() {
@@ -114,14 +122,14 @@ pub fn CountdownPanel(app: App) -> Element {
                             label { "每月几号（0 = 最后一天）" }
                             input {
                                 r#type: "number", min: "0", max: "31",
-                                value: "{day.read().clone()}",
+                                initial_value: "",
                                 oninput: move |evt| day.set(evt.value()),
                             }
                         }
                     }
                     div { class: "field", style: "flex:1",
                         label { "时间" }
-                        input { r#type: "time", value: "{time.read().clone()}", oninput: move |evt| time.set(evt.value()) }
+                        input { r#type: "time", initial_value: "", oninput: move |evt| time.set(evt.value()) }
                     }
                 }
                 div { style: "display:flex;justify-content:flex-end",

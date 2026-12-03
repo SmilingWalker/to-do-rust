@@ -85,7 +85,7 @@ pub fn WizardWindow(app: App) -> Element {
                             div { class: "label", span { "快速添加待办的全局快捷键" } span { "在任何程序里按一下就能记一条" } }
                             input {
                                 r#type: "text",
-                                value: "{settings.hotkeys.quick_add.clone().unwrap_or_default()}",
+                                initial_value: "{settings.hotkeys.quick_add.clone().unwrap_or_default()}",
                                 placeholder: "例如 Ctrl+Alt+K",
                                 onchange: move |evt| change(&app, |settings| settings.hotkeys.quick_add = Some(evt.value())),
                             }

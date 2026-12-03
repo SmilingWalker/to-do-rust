@@ -68,6 +68,11 @@ pub struct WidgetSettings {
     pub show_all_open: bool,
     /// Only items with this tag.
     pub tag: Option<String>,
+    /// The float is folded up to its title bar; click the bar to open it.
+    pub collapsed: bool,
+    /// Never take the keyboard focus when clicked: the window you were working
+    /// in keeps it. A text field in the widget still takes it when you type.
+    pub passive: bool,
 }
 
 impl Default for WidgetSettings {
@@ -83,6 +88,8 @@ impl Default for WidgetSettings {
             only_open: false,
             show_all_open: false,
             tag: None,
+            collapsed: false,
+            passive: true,
         }
     }
 }

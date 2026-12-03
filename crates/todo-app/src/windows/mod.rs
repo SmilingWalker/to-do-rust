@@ -126,6 +126,25 @@ impl Kind {
         )
     }
 
+    /// A widget that stays on the desktop and must not pull the keyboard focus
+    /// from whatever the user is working in when it is merely clicked.
+    fn is_passive(self) -> bool {
+        matches!(
+            self,
+            Kind::Float | Kind::Notes | Kind::Calendar | Kind::Clock | Kind::Toast
+        )
+    }
+
+    /// Smallest size worth having, in logical pixels.
+    fn min_size(self) -> (f64, f64) {
+        match self {
+            // The float folds up to its title bar.
+            Kind::Float => (200.0, float::HEAD),
+            Kind::QuickAdd | Kind::Toast => (200.0, 40.0),
+            _ => (220.0, 100.0),
+        }
+    }
+
     fn default_size(self, app: &App) -> (f64, f64) {
         let widgets = &app.settings.peek().widgets;
         match self {
@@ -136,7 +155,7 @@ impl Kind {
             Kind::Overview => (960.0, 700.0),
             Kind::Review => (780.0, 640.0),
             Kind::Settings => (680.0, 640.0),
-            Kind::QuickAdd => (420.0, 92.0),
+            Kind::QuickAdd => (420.0, 96.0),
             Kind::Toast => (340.0, 100.0),
             Kind::Wizard => (620.0, 470.0),
         }
@@ -165,39 +184,66 @@ pub fn hwnd(window: &DesktopContext) -> HWND {
     HWND(window.hwnd() as *mut core::ffi::c_void)
 }
 
+/// Pixels around a window's card left transparent, so that the rounded
+/// corners and the shadow have room. Must match `body { padding }` in the
+/// stylesheet.
+pub const FRAME: f64 = 10.0;
+
 fn config(app: &App, kind: Kind) -> Config {
     let saved = app.env().rect(kind.key());
     let (width, height) = kind.default_size(app);
+    let (min_width, min_height) = kind.min_size();
     let mut builder = WindowBuilder::new()
         .with_title(kind.title())
         .with_decorations(false)
         .with_resizable(kind.is_resizable())
         .with_visible(false)
-        .with_min_inner_size(LogicalSize::new(220.0, 100.0))
+        .with_min_inner_size(LogicalSize::new(min_width, min_height))
         .with_skip_taskbar(!matches!(kind, Kind::Overview | Kind::Settings))
+        // Peeked, not read: this also runs from a global shortcut, outside the runtime.
+        .with_focusable(!stays_quiet(&app.settings.peek(), kind))
         .with_focused(kind.wants_focus());
+    // Every window is a rounded card drawn by the page over a transparent window.
+    builder = builder.with_transparent(true);
     if kind.is_widget() {
-        builder = builder.with_transparent(true).with_always_on_top(true);
+        builder = builder.with_always_on_top(true);
     }
+    let scale = scale_of(app);
     builder = match saved.and_then(on_screen) {
         // Ignore a remembered size that would be unusable, or a spot that is no
         // longer on any monitor.
-        Some(rect) if rect.w >= MIN_WIDTH && rect.h >= MIN_HEIGHT => builder
-            .with_position(PhysicalPosition::new(rect.x, rect.y))
-            .with_inner_size(PhysicalSize::new(rect.w, rect.h)),
-        _ => builder.with_inner_size(LogicalSize::new(width, height)),
+        Some(rect) if rect.w >= MIN_WIDTH && rect.h >= MIN_HEIGHT => {
+            // A float that was folded up reopens folded, at the height of its bar.
+            let height = if kind == Kind::Float && app.settings.peek().widgets.float.collapsed {
+                ((float::HEAD + 2.0 * FRAME) * scale) as u32
+            } else {
+                rect.h
+            };
+            builder
+                .with_position(PhysicalPosition::new(rect.x, rect.y))
+                .with_inner_size(PhysicalSize::new(rect.w, height))
+        }
+        _ => builder.with_inner_size(LogicalSize::new(width + 2.0 * FRAME, height + 2.0 * FRAME)),
     };
     // The same profile as the main window, so every window shares one browser process.
-    let mut config = Config::new()
+    Config::new()
         .with_window(builder)
         .with_close_behaviour(WindowCloseBehaviour::WindowCloses)
         .with_disable_drag_drop_handler(true)
         .with_tray_icon_show_window_on_click(false)
-        .with_data_directory(app.env().paths.webview());
-    if kind.is_widget() {
-        config = config.with_background_color((0, 0, 0, 0));
-    }
-    config
+        .with_data_directory(app.env().paths.webview())
+        .with_background_color((0, 0, 0, 0))
+}
+
+/// Physical pixels per logical pixel of the main window; 1 when it is not there yet.
+fn scale_of(app: &App) -> f64 {
+    app.env()
+        .windows
+        .borrow()
+        .main
+        .as_ref()
+        .map(|main| main.scale_factor())
+        .unwrap_or(1.0)
 }
 
 /// A remembered position, pulled back onto the monitor it was on. A window
@@ -240,7 +286,9 @@ pub fn show(app: &App, kind: Kind) {
                     .insert(kind, window.clone());
                 present(&app, &window, kind);
                 // A window that came back on screen must not remember being off it.
-                if let Some(rect) = rect_of(&window) {
+                // A folded-up float keeps the size it had when it was open.
+                let folded = kind == Kind::Float && app.settings.peek().widgets.float.collapsed;
+                if let (false, Some(rect)) = (folded, rect_of(&window)) {
                     remember_rect(&app, kind.key(), rect);
                 }
             }
@@ -298,10 +346,60 @@ pub fn use_stacking(app: App, kind: Kind) {
     use_effect(move || apply_stacking(&app, &desktop, kind));
 }
 
+// ----- widgets that do not take the focus
+
+/// Whether a click on this window must leave the focus where it was: widgets
+/// whose settings say so (and windows with no widget settings of their own).
+fn stays_quiet(settings: &todo_core::settings::Settings, kind: Kind) -> bool {
+    kind.is_passive() && widget_of(settings, kind).is_none_or(|widget| widget.passive)
+}
+
+/// Make the window take the focus on a click or not, as its settings say.
+fn apply_passive(app: &App, window: &DesktopContext, kind: Kind) {
+    let quiet = stays_quiet(&app.settings.read(), kind);
+    window.set_focusable(!quiet);
+}
+
+/// Keep this widget window from taking the keyboard focus when it is clicked,
+/// as its settings say. A text field calls [`activate_input`] to take the
+/// focus for as long as it needs it; when the window loses the focus, it goes
+/// back to staying out of the way. Call it from the window's root component.
+pub fn use_passive(app: App, kind: Kind) {
+    let desktop = use_window();
+    let watched = desktop.clone();
+    use_effect(move || apply_passive(&app, &desktop, kind));
+    use_wry_event_handler(move |event: &Event<_>, _target| {
+        if let Event::WindowEvent {
+            window_id,
+            event: WindowEvent::Focused(false),
+            ..
+        } = event
+        {
+            if *window_id == watched.id() {
+                // Back where the settings want the window, and quiet again.
+                apply_stacking(&app, &watched, kind);
+                apply_passive(&app, &watched, kind);
+            }
+        }
+    });
+}
+
+/// A text field of a widget window was clicked: let the window take the
+/// keyboard focus and give it the focus now. Call it from the field's
+/// `onmousedown`, so that only a click (not a focus the page gives the field
+/// on its own) takes it.
+pub fn activate_input(window: &DesktopContext) {
+    window.set_focusable(true);
+    platform::win32::activate(hwnd(window));
+}
+
 fn present(app: &App, window: &DesktopContext, kind: Kind) {
     if kind == Kind::Toast {
         place_toast(app, window);
     }
+    // Focusable or not before it shows: a window that does not activate is
+    // shown without taking the focus.
+    apply_passive(app, window, kind);
     window.set_visible(true);
     apply_stacking(app, window, kind);
     if kind.wants_focus() {
@@ -455,6 +553,53 @@ pub fn remember_position(app: App, key: &'static str) {
     });
 }
 
+/// Like [`remember_position`] for the float, whose folded-up size must not
+/// replace the remembered size of the open window.
+pub fn remember_float(app: App) {
+    let desktop = use_window();
+    let id = desktop.id();
+    use_hook(|| watch_snap(app, desktop.clone(), Kind::Float));
+    use_wry_event_handler(move |event: &Event<_>, _target| {
+        let Event::WindowEvent {
+            window_id,
+            event: WindowEvent::Moved(_) | WindowEvent::Resized(_),
+            ..
+        } = event
+        else {
+            return;
+        };
+        if *window_id != id {
+            return;
+        }
+        let Some(mut rect) = rect_of(&desktop) else {
+            return;
+        };
+        if app.settings.peek().widgets.float.collapsed {
+            // Folded up: only the place is remembered, not the small size.
+            match app.env().rect("float") {
+                Some(open) => rect.h = open.h,
+                None => return,
+            }
+        }
+        remember_rect(&app, "float", rect);
+    });
+    // The window is going away for good: write its last position now and let
+    // it be opened again later.
+    use_wry_event_handler(move |event: &Event<_>, _target| {
+        if let Event::WindowEvent {
+            window_id,
+            event: WindowEvent::Destroyed { .. },
+            ..
+        } = event
+        {
+            if *window_id == id {
+                app.env().save_rects();
+                forget(&app, Kind::Float);
+            }
+        }
+    });
+}
+
 // ----- snapping widgets
 
 /// After a widget is dragged somewhere and let go, line it up with the screen
@@ -581,9 +726,6 @@ pub fn WindowRoot(app: App, kind: Kind) -> Element {
     rsx! {
         style { {include_str!("../../assets/style.css")} }
         style { {theme::vars(dark)} }
-        if kind.is_widget() {
-            style { { "html, body { background: transparent; }" } }
-        }
         match kind {
             Kind::Float => rsx! { float::FloatWindow { app } },
             Kind::Overview => rsx! { overview::OverviewWindow { app } },

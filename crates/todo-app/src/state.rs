@@ -218,6 +218,17 @@ pub enum DragPayload {
     Todo(Id),
 }
 
+/// The context menu of a todo: which todo, the viewport point (CSS pixels)
+/// where it was asked for, and whether that was in the float window (the
+/// menu is drawn by the window it belongs to).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuAt {
+    pub id: Id,
+    pub x: i32,
+    pub y: i32,
+    pub in_float: bool,
+}
+
 /// UI state shared by the windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiState {
@@ -243,6 +254,14 @@ pub struct UiState {
     pub overview_batch: bool,
     /// Which board the notes window shows.
     pub notes_list: Option<Id>,
+    /// The row the keyboard works on (↑ ↓, Space, Enter, F2, Delete).
+    pub cursor: Option<Id>,
+    /// The todo whose title is being renamed in place, and whether that is in
+    /// the float (the two windows would otherwise both show the input).
+    pub renaming: Option<Id>,
+    pub renaming_in_float: bool,
+    /// The context menu of a todo, while it is open.
+    pub menu: Option<MenuAt>,
 }
 
 impl UiState {
@@ -261,6 +280,10 @@ impl UiState {
             overview_selection: vec![today],
             overview_batch: false,
             notes_list: None,
+            cursor: None,
+            renaming: None,
+            renaming_in_float: false,
+            menu: None,
         }
     }
 
@@ -810,12 +833,136 @@ impl App {
     }
 
     pub fn close_panel(&self) {
-        self.ui_edit(|v| v.panel = None);
+        self.ui_edit(|v| {
+            v.panel = None;
+            v.menu = None;
+            v.renaming = None;
+        });
     }
 
     /// Open the details of a todo.
     pub fn open_editor(&self, id: Id) {
-        self.ui_edit(|v| v.panel = Some(Panel::Editor(id)));
+        self.ui_edit(|v| {
+            v.panel = Some(Panel::Editor(id));
+            v.menu = None;
+            v.renaming = None;
+            v.cursor = Some(id);
+        });
+    }
+
+    // ----- rows: selection, renaming, context menu
+
+    /// Make a row the one the keyboard works on.
+    pub fn select_todo(&self, id: Id) {
+        self.ui_edit(|ui| ui.cursor = Some(id));
+    }
+
+    /// Clear the selection, unless another row was selected in the meantime.
+    pub fn deselect_todo(&self, id: Id) {
+        self.ui_edit(|ui| {
+            if ui.cursor == Some(id) {
+                ui.cursor = None;
+            }
+        });
+    }
+
+    /// Move the keyboard selection `step` rows through the rows in `order`.
+    pub fn move_cursor(&self, order: &[Id], step: i32) {
+        let current = self.ui.peek().cursor;
+        let next = move_cursor(order, current, step);
+        self.ui_edit(|ui| ui.cursor = next);
+    }
+
+    /// Rename the title of a todo in place.
+    pub fn start_rename(&self, id: Id) {
+        self.rename_in(id, false);
+    }
+
+    /// Rename the title of a todo in place, in the float window.
+    pub fn start_rename_in_float(&self, id: Id) {
+        self.rename_in(id, true);
+    }
+
+    fn rename_in(&self, id: Id, in_float: bool) {
+        self.ui_edit(|ui| {
+            ui.renaming = Some(id);
+            ui.renaming_in_float = in_float;
+            ui.menu = None;
+        });
+    }
+
+    pub fn stop_rename(&self) {
+        self.ui_edit(|ui| ui.renaming = None);
+    }
+
+    /// Rename the selected row, if any.
+    pub fn rename_selected(&self) {
+        // Copied out first: the selection is borrowed only for this line.
+        let selected = self.ui.peek().cursor;
+        if let Some(id) = selected {
+            self.start_rename(id);
+        }
+    }
+
+    /// Show the context menu of a todo at a point of the main window.
+    pub fn open_menu(&self, at: MenuAt) {
+        self.ui_edit(|ui| {
+            ui.menu = Some(at);
+            ui.cursor = Some(at.id);
+        });
+    }
+
+    /// Show the context menu of the selected row, right below its title.
+    pub fn menu_selected(&self, x: i32, y: i32) {
+        let selected = self.ui.peek().cursor;
+        if let Some(id) = selected {
+            self.open_menu(MenuAt {
+                id,
+                x,
+                y,
+                in_float: false,
+            });
+        }
+    }
+
+    /// Close the context menu, wherever it is open.
+    pub fn close_menu(&self) {
+        self.ui_edit(|ui| ui.menu = None);
+    }
+
+    /// The row under the keyboard selection.
+    pub fn cursor(&self) -> Option<Id> {
+        self.ui.peek().cursor
+    }
+
+    // ----- quick add
+
+    /// Add a line typed in the quick-add field to `day` (the inbox with
+    /// `None`). With `as_child`, the todo goes under the last top-level todo
+    /// added from that field, so several sub-todos can be typed in a row.
+    pub fn quick_add(&self, text: &str, day: Option<Date>, as_child: bool) -> Option<Id> {
+        let title = text.trim();
+        if title.is_empty() {
+            return None;
+        }
+        let parent = as_child.then(|| self.ui.peek().last_added).flatten();
+        // Below the sub-todos the parent already has.
+        let after = parent.and_then(|parent| {
+            self.with_store(|store| store.children(parent).last().map(|todo| todo.id))
+        });
+        let id = self.add_todo(TodoInput {
+            title: title.to_string(),
+            date: day,
+            parent_id: parent,
+            after,
+            ..TodoInput::default()
+        });
+        self.ui_edit(|ui| {
+            if parent.is_none() {
+                ui.last_added = Some(id);
+            }
+        });
+        Some(id)
     }
 
     pub fn start_drag(&self, payload: DragPayload) {
@@ -1483,6 +1630,23 @@ pub fn date_range(from: Date, until: Date) -> Vec<Date> {
     days
 }
 
+/// The row the keyboard selection moves to: `step` rows down (negative: up)
+/// from `current`, stopping at the ends. With no selection, down picks the
+/// first row and up the last one.
+pub fn move_cursor(order: &[Id], current: Option<Id>, step: i32) -> Option<Id> {
+    if order.is_empty() {
+        return None;
+    }
+    let last = order.len() as i32 - 1;
+    let position = match current.and_then(|id| order.iter().position(|row| *row == id)) {
+        // A selection that is not in this list (another day, a filter) starts over.
+        Some(position) => (position as i32 + step).clamp(0, last),
+        None if step < 0 => last,
+        None => 0,
+    };
+    order.get(position as usize).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1527,5 +1691,38 @@ mod tests {
             None
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_keyboard_selection_walks_the_rows_and_stops_at_the_ends() {
+        let (a, b, c) = (Id::new(), Id::new(), Id::new());
+        let order = [a, b, c];
+        assert_eq!(move_cursor(&order, None, 1), Some(a));
+        assert_eq!(move_cursor(&order, None, -1), Some(c));
+        assert_eq!(move_cursor(&order, Some(a), 1), Some(b));
+        assert_eq!(move_cursor(&order, Some(c), 1), Some(c));
+        assert_eq!(move_cursor(&order, Some(a), -1), Some(a));
+        assert_eq!(move_cursor(&order, Some(c), -2), Some(a));
+        // A selection that is not among these rows starts over.
+        assert_eq!(move_cursor(&order, Some(Id::new()), 1), Some(a));
+        assert_eq!(move_cursor(&[], Some(a), 1), None);
+    }
+
+    #[test]
+    fn switching_days_keeps_the_selection() {
+        let day = |month, date| Date::from_ymd_opt(2026, month, date).unwrap();
+        let today = day(12, 2);
+        let id = Id::new();
+        let mut ui = UiState::new(today, todo_core::Weekday::Mon);
+        ui.cursor = Some(id);
+        ui.renaming = Some(id);
+
+        ui.show_in_strip(day(11, 25), todo_core::Weekday::Mon);
+        ui.view = ViewMode::Inbox;
+
+        assert_eq!(ui.selected, day(11, 25));
+        assert_eq!(ui.strip_start, day(11, 23));
+        assert_eq!(ui.cursor, Some(id));
+        assert_eq!(ui.renaming, Some(id));
     }
 }

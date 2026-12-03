@@ -3,14 +3,13 @@
 
 use chrono::{Datelike, Local};
 use dioxus::desktop::use_window;
-use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use todo_core::Date;
 
 use crate::{
-    components::Icon,
+    components::{drag::drag_handlers, Icon},
     state::App,
-    windows::{self, remember_position, use_key_forwarding, use_stacking, Kind},
+    windows::{self, remember_position, use_key_forwarding, use_passive, use_stacking, Kind},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,10 +27,11 @@ struct Day {
 #[component]
 pub fn CalendarWindow(app: App) -> Element {
     let desktop = use_window();
-    let drag = desktop.clone();
+    let drag = drag_handlers(desktop.clone());
     remember_position(app, "calendar");
     use_key_forwarding();
     use_stacking(app, Kind::Calendar);
+    use_passive(app, Kind::Calendar);
 
     let mut month = use_signal(|| {
         let today = Local::now().date_naive();
@@ -78,11 +78,9 @@ pub fn CalendarWindow(app: App) -> Element {
                     class: "title",
                     style: "text-align:center",
                     title: "拖动移动窗口，点击回到本月",
-                    onmousedown: move |evt| {
-                        if evt.data().trigger_button() == Some(MouseButton::Primary) {
-                            drag.drag();
-                        }
-                    },
+                    onmousedown: move |evt| drag.down.call(evt),
+                    onmousemove: move |evt| drag.r#move.call(evt),
+                    onmouseup: move |evt| drag.up.call(evt),
                     ondoubleclick: move |_| {
                         let now = Local::now().date_naive();
                         month.set((now.year(), now.month()));

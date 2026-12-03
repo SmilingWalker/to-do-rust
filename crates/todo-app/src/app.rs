@@ -16,7 +16,7 @@ use dioxus::desktop::{
     use_tray_icon_event_handler, use_tray_menu_event_handler, use_window, use_wry_event_handler,
     HotKeyState, WindowCloseBehaviour,
 };
-use dioxus::html::input_data::MouseButton;
+use dioxus::prelude::dioxus_core;
 use dioxus::prelude::*;
 use global_hotkey::hotkey::HotKey;
 
@@ -26,15 +26,18 @@ use crate::icon_shape;
 
 use crate::{
     components::{
-        add_row::AddRow,
         countdowns::CountdownPanel,
         date_strip::{day_label, DateStrip},
+        drag::drag_handlers,
         editor::TodoEditor,
+        fields,
+        quick_bar::QuickBar,
+        todo_menu::TodoMenu,
         todo_row::TodoRow,
         Icon,
     },
     export_dialog::{export_to_file, month_range},
-    state::{AddSlot, App, AppEnv, Listing, Panel, ViewMode},
+    state::{App, AppEnv, Listing, Panel, ViewMode},
     theme,
     windows::{self, Kind},
 };
@@ -199,12 +202,17 @@ fn hotkeys(app: App, desktop: dioxus::desktop::DesktopContext) {
         for handle in handles.borrow_mut().drain(..) {
             handle.remove();
         }
+        // A shortcut fires from the event loop, outside the runtime. Opening a
+        // window starts a task, so the actions step into our runtime first.
+        let runtime = dioxus_core::Runtime::current();
         let register = |text: &Option<String>, action: fn(App)| {
             let Some(text) = text else { return };
+            let runtime = runtime.clone();
             // A shortcut may be invalid or already taken by another program; that is not fatal.
             match HotKey::from_str(text) {
                 Ok(hotkey) => match desktop.create_shortcut(hotkey, move |state| {
                     if state == HotKeyState::Pressed {
+                        let _guard = dioxus_core::RuntimeGuard::new(runtime.clone());
                         action(app);
                     }
                 }) {
@@ -254,10 +262,23 @@ struct Entry {
     date_label: Option<(String, bool)>,
 }
 
+/// The rows as they are shown: a todo and, unless it is folded, its sub-todos.
+/// The keyboard selection walks through them in this order.
+fn push_rows(store: &Store, todo: &Todo, show_completed: bool, out: &mut Vec<Id>) {
+    out.push(todo.id);
+    if !todo.collapsed {
+        for child in store.children(todo.id) {
+            if show_completed || !child.done {
+                push_rows(store, child, show_completed, out);
+            }
+        }
+    }
+}
+
 #[component]
 fn MainWindow(app: App) -> Element {
     let today = app.today();
-    let (view, selected, panel, adding, dragging) = {
+    let (view, selected, panel, adding, dragging, cursor, menu) = {
         let ui = app.ui.read();
         (
             ui.view,
@@ -265,6 +286,8 @@ fn MainWindow(app: App) -> Element {
             ui.panel,
             ui.adding,
             ui.dragging.is_some(),
+            ui.cursor,
+            ui.menu,
         )
     };
     let show_completed = app.settings.read().show_completed;
@@ -321,83 +344,101 @@ fn MainWindow(app: App) -> Element {
             }
         }
     }
-    let total = entries.len();
-    let done_count = entries.iter().filter(|entry| entry.todo.done).count();
+    let order = app.with_store(|store| {
+        let mut ids = Vec::new();
+        for entry in &entries {
+            push_rows(store, &entry.todo, show_completed, &mut ids);
+        }
+        ids
+    });
+    let total = order.len();
+    let done_count = entries
+        .iter()
+        .map(|entry| {
+            usize::from(entry.todo.done) + entry.children.iter().filter(|child| child.done).count()
+        })
+        .sum::<usize>();
     let count_text = if done_count > 0 {
-        format!("{total} 项，已完成 {done_count}")
+        format!("共 {total} 项 · 已完成 {done_count}")
     } else {
-        format!("{total} 项")
+        format!("共 {total} 项")
     };
-    let adding_at_end = adding
-        == Some(AddSlot {
-            parent: None,
-            after: None,
-        });
     let empty_text = match view {
-        ViewMode::Day => "这一天还没有待办",
-        ViewMode::Inbox => "收集箱是空的。没有日期的待办放在这里",
+        ViewMode::Day => "这一天还没有待办\n在上面输入一行，回车就能添加",
+        ViewMode::Inbox => "收集箱是空的\n没有日期的待办放在这里",
         ViewMode::AllOpen => "没有未完成的待办",
     };
+    let today_pill = view == ViewMode::Day && selected != today;
 
     rsx! {
         div {
             class: "app key-root",
-            onkeydown: move |evt| window_keys(&app, evt),
+            onkeydown: move |evt| window_keys(&app, &order, &evt),
             TitleBar { app }
-            div { class: "toolbar",
-                FocusButton { app }
-                CountdownChip { app }
-                button {
-                    class: if panel == Some(Panel::Menu) { "tool smiley on" } else { "tool smiley" },
-                    title: "菜单",
-                    onclick: move |_| app.toggle_panel(Panel::Menu),
-                    "🙂"
+            div { class: "head",
+                div { class: "head-row",
+                    div { class: "seg",
+                        for (mode, label) in [(ViewMode::Day, "当天"), (ViewMode::AllOpen, "全部未完成"), (ViewMode::Inbox, "收集箱")] {
+                            button {
+                                key: "{label}",
+                                class: if view == mode { "on" } else { "" },
+                                onclick: move |_| app.set_view(mode),
+                                "{label}"
+                            }
+                        }
+                    }
+                    span { class: "count", "{count_text}" }
+                    span { class: "spacer" }
+                    FocusButton { app }
+                    CountdownChip { app }
+                    button {
+                        class: if panel == Some(Panel::Menu) { "icon-btn round on" } else { "icon-btn round" },
+                        title: "菜单",
+                        onclick: move |_| app.toggle_panel(Panel::Menu),
+                        Icon { name: "more" }
+                    }
                 }
-            }
-            div { class: "viewbar",
-                div { class: "seg",
-                    for (mode, label) in [(ViewMode::Day, "当天"), (ViewMode::AllOpen, "全部未完成"), (ViewMode::Inbox, "收集箱")] {
-                        button {
-                            key: "{label}",
-                            class: if view == mode { "on" } else { "" },
-                            onclick: move |_| app.set_view(mode),
-                            "{label}"
+                if view == ViewMode::Day {
+                    div { class: "strip-row",
+                        DateStrip { app }
+                        if today_pill {
+                            button { class: "chip today-pill", onclick: move |_| app.select_day(today), "回到今天" }
                         }
                     }
                 }
-                span { class: "spacer" }
-                span { class: "count", "{count_text}" }
-                if view == ViewMode::Day && selected != today {
-                    button { class: "btn small", onclick: move |_| app.select_day(today), "回到今天" }
-                }
             }
-            if view == ViewMode::Day { DateStrip { app } }
+            QuickBar { app }
             div { class: "list-panel",
                 div {
                     class: if dragging { "list dragging" } else { "list" },
-                    if total == 0 && !adding_at_end { div { class: "empty", "{empty_text}" } }
+                    if total == 0 && adding.is_none() {
+                        div { class: "empty", "{empty_text}" }
+                    }
                     for entry in entries {
-                        TodoRow {
-                            key: "{entry.todo.id}",
-                            app,
-                            todo: entry.todo,
-                            sub_todos: entry.children,
-                            anchor: entry.anchor,
-                            date_label: entry.date_label,
+                        {
+                            let selected = cursor == Some(entry.todo.id);
+                            rsx! {
+                                TodoRow {
+                                    key: "{entry.todo.id}",
+                                    app,
+                                    todo: entry.todo,
+                                    sub_todos: entry.children,
+                                    anchor: entry.anchor,
+                                    date_label: entry.date_label,
+                                    selected,
+                                }
+                            }
                         }
                     }
-                    if adding_at_end { AddRow { app, slot: AddSlot { parent: None, after: None } } }
                 }
-                div { class: "add-bar",
-                    button {
-                        title: "添加待办 (Ctrl+N)",
-                        onclick: move |_| app.ui_edit(|ui| ui.adding = Some(AddSlot { parent: None, after: None })),
-                        "+"
-                    }
-                }
+                // Clicking the empty space below the rows drops the selection.
+                div { class: "list-blank", onclick: move |_| app.ui_edit(|ui| ui.cursor = None) }
             }
         }
 
+        if let Some(at) = menu.filter(|at| !at.in_float) {
+            TodoMenu { app, key: "{at.id}", at }
+        }
         if let Some(Panel::Editor(id)) = panel {
             TodoEditor { app, id, key: "{id}" }
         }
@@ -408,37 +449,92 @@ fn MainWindow(app: App) -> Element {
     }
 }
 
-/// Keys that work anywhere in the main window.
-fn window_keys(app: &App, evt: Event<KeyboardData>) {
+/// Keys that work anywhere in the main window. Text fields keep their keys to
+/// themselves, so these only arrive when nothing is being typed.
+fn window_keys(app: &App, order: &[Id], evt: &Event<KeyboardData>) {
     if evt.data().is_composing() {
         return;
     }
     let ctrl = evt.data().modifiers().contains(Modifiers::CONTROL);
+    if ctrl {
+        if let Key::Character(letter) = evt.data().key() {
+            match letter.as_str() {
+                "n" | "N" => {
+                    evt.prevent_default();
+                    focus_quick_add();
+                }
+                "1" => app.set_view(ViewMode::Day),
+                "2" => app.set_view(ViewMode::AllOpen),
+                "3" => app.set_view(ViewMode::Inbox),
+                _ => {}
+            }
+        }
+        return;
+    }
+    let selected = app.cursor();
     match evt.data().key() {
         Key::Escape => {
-            if app.ui.peek().confirm.is_some() {
+            // Copied out first: the state is borrowed only for this line.
+            let (confirm, menu, renaming, adding) = {
+                let ui = app.ui.peek();
+                (
+                    ui.confirm.is_some(),
+                    ui.menu.is_some(),
+                    ui.renaming.is_some(),
+                    ui.adding.is_some(),
+                )
+            };
+            if confirm {
                 app.confirm(false);
+            } else if menu {
+                app.close_menu();
+            } else if renaming {
+                app.stop_rename();
+            } else if adding {
+                app.ui_edit(|ui| ui.adding = None);
             } else {
                 app.close_panel();
             }
         }
-        Key::Character(letter) if ctrl => match letter.as_str() {
-            "n" | "N" => {
+        Key::ArrowDown | Key::ArrowUp => {
+            evt.prevent_default();
+            app.close_menu();
+            let step = i32::from(evt.data().key() == Key::ArrowDown) * 2 - 1;
+            app.move_cursor(order, step);
+        }
+        Key::Character(space) if space == " " => {
+            if let Some(id) = selected {
                 evt.prevent_default();
-                app.ui_edit(|ui| {
-                    ui.adding = Some(AddSlot {
-                        parent: None,
-                        after: None,
-                    })
-                });
+                app.toggle_done(id);
             }
-            "1" => app.set_view(ViewMode::Day),
-            "2" => app.set_view(ViewMode::AllOpen),
-            "3" => app.set_view(ViewMode::Inbox),
-            _ => {}
-        },
+        }
+        Key::Enter => {
+            if let Some(id) = selected {
+                evt.prevent_default();
+                app.open_editor(id);
+            }
+        }
+        Key::F2 => app.rename_selected(),
+        Key::Delete | Key::Backspace => {
+            if let Some(id) = selected {
+                let title = app
+                    .with_store(|store| store.get(id).map(|t| t.title.clone()))
+                    .unwrap_or_default();
+                app.ask_confirm(
+                    format!("确定删除「{title}」吗？"),
+                    crate::state::ConfirmAction::DeleteTodos(vec![id]),
+                );
+            }
+        }
+        Key::ContextMenu => app.menu_selected(96, 140),
         _ => {}
     }
+}
+
+fn focus_quick_add() {
+    spawn(async move {
+        fields::focus_text(fields::QUICK_ADD, false);
+    });
 }
 
 /// Frameless title bar: drag, pin on top, minimize, close.
@@ -447,39 +543,39 @@ fn TitleBar(app: App) -> Element {
     let desktop = use_window();
     let pinned = app.settings.read().main_always_on_top;
     let close_to_tray = app.settings.read().close_to_tray;
-    let drag = desktop.clone();
+    let drag = drag_handlers(desktop.clone());
     let minimize = desktop.clone();
     rsx! {
         div { class: "titlebar",
-            onmousedown: move |evt| {
-                if evt.data().trigger_button() == Some(MouseButton::Primary) {
-                    drag.drag();
+            onmousedown: move |evt| drag.down.call(evt),
+            onmousemove: move |evt| drag.r#move.call(evt),
+            onmouseup: move |evt| drag.up.call(evt),
+            span { class: "app-title", "{APP_NAME}" }
+            span { class: "titlebar-tools",
+                button {
+                    class: if pinned { "icon-btn win on" } else { "icon-btn win" },
+                    title: "窗口置顶",
+                    onmousedown: move |evt| evt.stop_propagation(),
+                    onclick: move |_| {
+                        app.settings_edit(|settings| settings.main_always_on_top = !pinned);
+                        app.save_settings();
+                    },
+                    Icon { name: "pin" }
                 }
-            },
-            span { class: "title", "{APP_NAME}" }
-            button {
-                class: if pinned { "icon-btn on" } else { "icon-btn" },
-                title: "窗口置顶",
-                onmousedown: move |evt| evt.stop_propagation(),
-                onclick: move |_| {
-                    app.settings_edit(|settings| settings.main_always_on_top = !pinned);
-                    app.save_settings();
-                },
-                Icon { name: "pin" }
-            }
-            button {
-                class: "icon-btn",
-                title: "最小化",
-                onmousedown: move |evt| evt.stop_propagation(),
-                onclick: move |_| minimize.set_minimized(true),
-                Icon { name: "minimize" }
-            }
-            button {
-                class: "icon-btn",
-                title: if close_to_tray { "关闭（隐藏到托盘）" } else { "关闭（退出）" },
-                onmousedown: move |evt| evt.stop_propagation(),
-                onclick: move |_| if close_to_tray { windows::hide_main(&app) } else { app.ask_to_quit() },
-                Icon { name: "close" }
+                button {
+                    class: "icon-btn win",
+                    title: "最小化",
+                    onmousedown: move |evt| evt.stop_propagation(),
+                    onclick: move |_| minimize.set_minimized(true),
+                    Icon { name: "minimize" }
+                }
+                button {
+                    class: "icon-btn win close",
+                    title: if close_to_tray { "关闭（隐藏到托盘）" } else { "关闭（退出）" },
+                    onmousedown: move |evt| evt.stop_propagation(),
+                    onclick: move |_| if close_to_tray { windows::hide_main(&app) } else { app.ask_to_quit() },
+                    Icon { name: "close" }
+                }
             }
         }
     }
@@ -496,19 +592,20 @@ fn FocusButton(app: App) -> Element {
             let left = (timer.ends - now).num_seconds().max(0);
             rsx! {
                 button {
-                    class: "tool running",
+                    class: "pill running",
                     title: "专注中，点击停止",
                     onclick: move |_| app.stop_pomodoro(),
                     Icon { name: "stop" }
-                    span { style: "font-variant-numeric:tabular-nums", "{left / 60:02}:{left % 60:02}" }
+                    span { class: "mono", "{left / 60:02}:{left % 60:02}" }
                 }
             }
         }
         None => rsx! {
             button {
-                class: if open { "tool on" } else { "tool" },
+                class: if open { "pill on" } else { "pill" },
                 onclick: move |_| app.toggle_panel(Panel::Pomodoro),
-                "开始专注"
+                Icon { name: "play" }
+                "专注"
             }
         },
     }
@@ -519,15 +616,22 @@ const FOCUS_PRESETS: [u32; 8] = [5, 10, 15, 20, 25, 30, 40, 60];
 
 #[component]
 fn PomodoroPanel(app: App) -> Element {
-    let mut custom = use_signal(|| app.settings.peek().pomodoro_minutes.to_string());
+    let minutes_now = app.settings.peek().pomodoro_minutes.to_string();
+    let mut custom = use_signal(|| minutes_now.clone());
     rsx! {
         div { class: "scrim", onclick: move |_| app.close_panel() }
         div {
             class: "popover",
-            style: "top:64px; left:16px; width:240px",
+            style: "top:96px; right:150px; width:260px",
             onclick: move |evt| evt.stop_propagation(),
-            div { style: "font-size:12px;color:var(--text-3);padding:2px 10px 6px", "专注时长（分钟），到点提醒" }
-            div { style: "display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 4px 4px",
+            onkeydown: move |evt| {
+                evt.stop_propagation();
+                if evt.data().key() == Key::Escape && !evt.data().is_composing() {
+                    app.close_panel();
+                }
+            },
+            div { class: "popover-title", "专注时长（分钟），到点提醒" }
+            div { class: "preset-grid",
                 for minutes in FOCUS_PRESETS {
                     button {
                         class: "btn",
@@ -537,24 +641,31 @@ fn PomodoroPanel(app: App) -> Element {
                 }
                 input {
                     r#type: "number", min: "1", max: "180",
-                    value: "{custom.read().clone()}",
+                    initial_value: "{minutes_now}",
                     oninput: move |evt| custom.set(evt.value()),
+                    onkeydown: move |evt| {
+                        if evt.data().key() == Key::Enter && !evt.data().is_composing() {
+                            start_custom(&app, custom);
+                        }
+                    },
                     title: "自定义分钟数",
-                    style: "height:30px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);outline:none",
+                    class: "field-input",
                 }
                 button {
                     class: "btn primary",
-                    onclick: move |_| {
-                        let minutes = custom.read().parse().unwrap_or(25);
-                        app.settings_edit(|settings| settings.pomodoro_minutes = minutes.clamp(1, 180));
-                        app.save_settings();
-                        app.start_pomodoro(minutes);
-                    },
+                    onclick: move |_| start_custom(&app, custom),
                     "开始"
                 }
             }
         }
     }
+}
+
+fn start_custom(app: &App, custom: Signal<String>) {
+    let minutes = custom.read().parse().unwrap_or(25);
+    app.settings_edit(|settings| settings.pomodoro_minutes = minutes.clamp(1, 180));
+    app.save_settings();
+    app.start_pomodoro(minutes);
 }
 
 /// Time left until the next countdown ("下班 18:00").
@@ -567,16 +678,17 @@ fn CountdownChip(app: App) -> Element {
     });
     let open = app.ui.read().panel == Some(Panel::Countdowns);
     let (caption, value) = match next {
-        Some((name, left)) => (format!("距离{name}还剩"), left),
+        Some((name, left)) => (format!("距离{name}"), left),
         None => ("倒计时".to_string(), "未设置".to_string()),
     };
     rsx! {
         button {
-            class: if open { "tool tool-stack countdown on" } else { "tool tool-stack countdown" },
+            class: if open { "pill countdown on" } else { "pill countdown" },
             title: "设置倒计时（如下班时间）",
             onclick: move |_| app.toggle_panel(Panel::Countdowns),
-            span { class: "sub", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%", "{caption}" }
-            span { class: "sub", style: "color:var(--text);font-weight:600;font-size:14px", "{value}" }
+            Icon { name: "timer" }
+            span { class: "sub", "{caption}" }
+            span { class: "value mono", "{value}" }
         }
     }
 }
@@ -692,6 +804,7 @@ fn ImportDialog(app: App) -> Element {
         }
     };
     let mut text = use_signal(|| crate::platform::clipboard_text().unwrap_or_default());
+    let pasted = text.peek().clone();
     let lines = todo_core::text::parse_todo_lines(&text.read());
     let where_to = match target {
         Some(day) => format!(
@@ -708,12 +821,21 @@ fn ImportDialog(app: App) -> Element {
     );
     rsx! {
         div { class: "dialog-backdrop", onclick: move |_| app.close_panel(),
-            div { class: "dialog", style: "width:460px", onclick: move |evt| evt.stop_propagation(),
+            div {
+                class: "dialog",
+                style: "width:460px",
+                onclick: move |evt| evt.stop_propagation(),
+                onkeydown: move |evt| {
+                    evt.stop_propagation();
+                    if evt.data().key() == Key::Escape && !evt.data().is_composing() {
+                        app.close_panel();
+                    }
+                },
                 h3 { "从剪贴板导入" }
                 p { style: "font-size:13px", "{summary}" }
                 textarea {
                     style: "width:100%;height:220px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);color:inherit;resize:vertical;outline:none",
-                    value: "{text.read().clone()}",
+                    initial_value: "{pasted}",
                     oninput: move |evt| text.set(evt.value()),
                 }
                 div { class: "actions",

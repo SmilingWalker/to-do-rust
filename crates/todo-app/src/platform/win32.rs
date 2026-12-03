@@ -12,15 +12,17 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTONULL,
 };
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, GetAsyncKeyState, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_LBUTTON, VK_MENU,
+    keybd_event, GetAsyncKeyState, SetFocus, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_LBUTTON,
+    VK_MENU,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowRect, PostMessageW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
-    SC_MINIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
-    WINDOWPOS, WM_APP, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST,
+    HWND_TOPMOST, SC_MINIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_SIZE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
 };
 
 use todo_core::settings::Layer;
@@ -392,6 +394,32 @@ pub fn bring_to_front(hwnd: HWND) {
                 KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
                 0,
             );
+        }
+    }
+}
+
+// ----- widgets that do not take the focus
+
+/// Give the window the keyboard focus now, for a text field of a widget
+/// window that was just clicked (the window itself is made focusable again
+/// by the caller).
+pub fn activate(hwnd: HWND) {
+    unsafe {
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+        // A click on a window that does not activate does not make this process
+        // the one that may hand the foreground on. Sharing input state with the
+        // thread of the window in front does.
+        let thread = GetCurrentThreadId();
+        let other = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let attached =
+            other != 0 && other != thread && AttachThreadInput(thread, other, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        if attached {
+            let _ = AttachThreadInput(thread, other, false);
         }
     }
 }
