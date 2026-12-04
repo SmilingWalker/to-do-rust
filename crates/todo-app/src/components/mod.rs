@@ -6,6 +6,7 @@ pub mod date_strip;
 pub mod drag;
 pub mod editor;
 pub mod fields;
+pub mod menu;
 pub mod quick_bar;
 pub mod todo_menu;
 pub mod todo_row;

@@ -84,7 +84,12 @@ pub fn TodoRow(
             class: if selected { "selected" } else { "" },
             class: "{drop_class}",
             draggable: if renaming { "false" } else { "true" },
-            onclick: move |_| app.select_todo(id),
+            // The keyboard goes to the row: a click on a draggable element
+            // does not take the focus away from a text field by itself.
+            onclick: move |_| {
+                app.select_todo(id);
+                fields::take_focus();
+            },
             oncontextmenu: move |evt| {
                 evt.prevent_default();
                 let point = evt.data().client_coordinates();
@@ -166,6 +171,9 @@ pub fn TodoRow(
                 }
                 span {
                     class: "meta",
+                    if todo.pinned {
+                        span { class: "badge pin", title: "已置顶", Icon { name: "pin" } }
+                    }
                     if let Some((label, overdue)) = date_label.clone() {
                         span { class: if overdue { "badge late" } else { "badge" }, "{label}" }
                     }

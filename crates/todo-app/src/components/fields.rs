@@ -30,6 +30,17 @@ pub fn set_text(selector: &str, text: &str) {
     });
 }
 
+/// Take the focus away from the field that has it, so that the window's own
+/// keys work again. A row is draggable, and a click on a draggable element
+/// does not move the focus away from a text field by itself.
+pub fn take_focus() {
+    const BLUR: &str =
+        "document.activeElement instanceof HTMLElement && document.activeElement.blur()";
+    spawn(async move {
+        let _ = dioxus::document::eval(BLUR).await;
+    });
+}
+
 /// Put the cursor in the field matching `selector`, with its text selected
 /// when `select_all` is set.
 pub fn focus_text(selector: &str, select_all: bool) {

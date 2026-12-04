@@ -262,6 +262,11 @@ pub struct UiState {
     pub renaming_in_float: bool,
     /// The context menu of a todo, while it is open.
     pub menu: Option<MenuAt>,
+    /// The menu of the float's title bar, at a point of the float's page.
+    pub float_menu: Option<(i32, i32)>,
+    /// How many times another window asked for the quick-add field to get the
+    /// focus. Only the count changes, so it can be asked for again and again.
+    pub quick_add_focus: u32,
 }
 
 impl UiState {
@@ -284,6 +289,8 @@ impl UiState {
             renaming: None,
             renaming_in_float: false,
             menu: None,
+            float_menu: None,
+            quick_add_focus: 0,
         }
     }
 
@@ -836,6 +843,7 @@ impl App {
         self.ui_edit(|v| {
             v.panel = None;
             v.menu = None;
+            v.float_menu = None;
             v.renaming = None;
         });
     }
@@ -908,6 +916,7 @@ impl App {
     pub fn open_menu(&self, at: MenuAt) {
         self.ui_edit(|ui| {
             ui.menu = Some(at);
+            ui.float_menu = None;
             ui.cursor = Some(at.id);
         });
     }
@@ -927,7 +936,66 @@ impl App {
 
     /// Close the context menu, wherever it is open.
     pub fn close_menu(&self) {
-        self.ui_edit(|ui| ui.menu = None);
+        self.ui_edit(|ui| {
+            ui.menu = None;
+            ui.float_menu = None;
+        });
+    }
+
+    /// Show the menu of the float's title bar at a point of the float's page.
+    pub fn open_float_menu(&self, x: i32, y: i32) {
+        self.ui_edit(|ui| {
+            ui.float_menu = Some((x, y));
+            ui.menu = None;
+        });
+    }
+
+    /// Put the todo first in its list, or back among the others.
+    pub fn toggle_pin(&self, id: Id) {
+        self.update_todo(id, |todo| todo.pinned = !todo.pinned);
+    }
+
+    /// Another window brought the main window up for the user: put the cursor
+    /// in the quick-add field there.
+    pub fn ask_for_quick_add_focus(&self) {
+        self.ui_edit(|ui| ui.quick_add_focus += 1);
+    }
+
+    /// Delete a todo that was only just added, without closing whatever the
+    /// main window has open (unlike [`Self::delete_todos`]).
+    pub fn take_back(&self, id: Id) {
+        self.edit(|store| {
+            store.delete_todos(&[id], Utc::now());
+        });
+        self.ui_edit(|ui| {
+            if ui.cursor == Some(id) {
+                ui.cursor = None;
+            }
+        });
+    }
+
+    /// Of the top-level todos the quick-add field added (`history`, oldest
+    /// first), the last one added to `day`, if it can still be taken back into
+    /// the field: it exists and has no sub-todos. Returns where it is in the
+    /// history, its id and its title with the `[tag]` prefix put back.
+    pub fn last_quick_add(
+        &self,
+        history: &[(Id, Option<Date>)],
+        day: Option<Date>,
+    ) -> Option<(usize, Id, String)> {
+        let index = history
+            .iter()
+            .rposition(|(_, added_day)| *added_day == day)?;
+        let id = history[index].0;
+        let title = self.with_store(|store| {
+            let todo = store.get(id).filter(|t| t.is_alive())?;
+            // A todo that grew sub-todos is left alone.
+            if !store.children(id).is_empty() {
+                return None;
+            }
+            Some(todo_core::text::with_tag_prefix(&todo.title, &todo.tags))
+        })?;
+        Some((index, id, title))
     }
 
     /// The row under the keyboard selection.

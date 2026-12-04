@@ -161,7 +161,7 @@ fn tray(app: App) {
         dioxus::desktop::trayicon::init_tray_icon(menu, icon);
     });
     use_tray_menu_event_handler(move |event| match event.id().0.as_str() {
-        "show" => windows::show_main(&app),
+        "show" => windows::summon_main(&app),
         "add" => windows::show(&app, Kind::QuickAdd),
         "float" => windows::toggle(&app, Kind::Float),
         "overview" => windows::toggle(&app, Kind::Overview),
@@ -369,6 +369,20 @@ fn MainWindow(app: App) -> Element {
         ViewMode::AllOpen => "没有未完成的待办",
     };
     let today_pill = view == ViewMode::Day && selected != today;
+    // Another window asked for the quick-add field (tray, shortcut, the
+    // float): the cursor goes there, unless something is open here. What was
+    // handled last is kept behind a pointer: the hook hands out copies.
+    let handled_focus = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0u32)));
+    use_effect(move || {
+        // Read inside the effect, so that a new request runs it again.
+        let asked = app.ui.read().quick_add_focus;
+        if asked != handled_focus.get() {
+            handled_focus.set(asked);
+            if nothing_open(&app) {
+                focus_quick_add();
+            }
+        }
+    });
 
     rsx! {
         div {
@@ -431,8 +445,15 @@ fn MainWindow(app: App) -> Element {
                         }
                     }
                 }
-                // Clicking the empty space below the rows drops the selection.
-                div { class: "list-blank", onclick: move |_| app.ui_edit(|ui| ui.cursor = None) }
+                // Clicking the empty space below the rows drops the selection
+                // and takes the keyboard out of a text field.
+                div {
+                    class: "list-blank",
+                    onclick: move |_| {
+                        app.ui_edit(|ui| ui.cursor = None);
+                        fields::take_focus();
+                    },
+                }
             }
         }
 
@@ -447,6 +468,14 @@ fn MainWindow(app: App) -> Element {
         if panel == Some(Panel::Pomodoro) { PomodoroPanel { app } }
         if panel == Some(Panel::Import) { ImportDialog { app } }
     }
+}
+
+/// Whether nothing is open in the main window that would rather keep the
+/// focus: a panel, a confirmation, a rename, an inline add.
+fn nothing_open(app: &App) -> bool {
+    // Peeking is enough: closing what is open must not count as a new request.
+    let ui = app.ui.peek();
+    ui.panel.is_none() && ui.confirm.is_none() && ui.renaming.is_none() && ui.adding.is_none()
 }
 
 /// Keys that work anywhere in the main window. Text fields keep their keys to
