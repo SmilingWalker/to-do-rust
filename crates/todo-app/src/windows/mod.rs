@@ -21,6 +21,7 @@ use dioxus::desktop::tao::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
+    window::ResizeDirection,
 };
 use dioxus::desktop::{
     use_window, use_wry_event_handler, Config, DesktopContext, LogicalSize, WindowBuilder,
@@ -136,10 +137,10 @@ impl Kind {
     }
 
     /// Smallest size worth having, in logical pixels.
-    fn min_size(self) -> (f64, f64) {
+    fn min_size(self, app: &App) -> (f64, f64) {
         match self {
-            // The float folds up to its title bar.
-            Kind::Float => (200.0, float::HEAD),
+            // The float folds up to its title bar; open, it keeps a row.
+            Kind::Float => float::min_size(app.settings.peek().widgets.float.collapsed),
             Kind::QuickAdd | Kind::Toast => (200.0, 40.0),
             _ => (220.0, 100.0),
         }
@@ -192,7 +193,7 @@ pub const FRAME: f64 = 10.0;
 fn config(app: &App, kind: Kind) -> Config {
     let saved = app.env().rect(kind.key());
     let (width, height) = kind.default_size(app);
-    let (min_width, min_height) = kind.min_size();
+    let (min_width, min_height) = kind.min_size(app);
     let mut builder = WindowBuilder::new()
         .with_title(kind.title())
         .with_decorations(false)
@@ -429,6 +430,20 @@ pub fn forget(app: &App, kind: Kind) {
 
 // ----- main window
 
+/// Let the user resize `window` from its bottom-right corner, from a grip in
+/// the page, until the button is released. Call it from the grip's
+/// `onmousedown`, right after the press.
+pub fn begin_resize(window: &DesktopContext) {
+    let _ = window.drag_resize_window(ResizeDirection::SouthEast);
+}
+
+/// Keep the float from being made smaller than its title bar and, when it is
+/// open, a row and the add field.
+pub fn set_float_min_size(app: &App, window: &DesktopContext) {
+    let (width, height) = float::min_size(app.settings.peek().widgets.float.collapsed);
+    window.set_min_inner_size(Some(LogicalSize::new(width, height)));
+}
+
 pub fn show_main(app: &App) {
     let main = app.env().windows.borrow().main.clone();
     if let Some(main) = main {
@@ -438,6 +453,14 @@ pub fn show_main(app: &App) {
     }
 }
 
+/// Bring the main window up because the user asked for it (tray, shortcut,
+/// a button in a widget): the cursor goes to the quick-add field, so the
+/// next thing typed is a todo.
+pub fn summon_main(app: &App) {
+    show_main(app);
+    app.ask_for_quick_add_focus();
+}
+
 pub fn hide_main(app: &App) {
     let main = app.env().windows.borrow().main.clone();
     if let Some(main) = main {
@@ -445,14 +468,15 @@ pub fn hide_main(app: &App) {
     }
 }
 
-/// Hide the main window when it is in front; otherwise bring it up.
+/// Hide the main window when it is in front; otherwise bring it up with the
+/// cursor in the quick-add field.
 pub fn toggle_main(app: &App) {
     let main = app.env().windows.borrow().main.clone();
     match main {
         Some(main) if main.is_visible() && platform::win32::is_foreground(hwnd(&main)) => {
             main.set_visible(false)
         }
-        _ => show_main(app),
+        _ => summon_main(app),
     }
 }
 

@@ -1,6 +1,7 @@
 //! The mini floating list: the todos of the day always at hand, on a rounded
 //! card over the desktop. Tick things off, add a line at the bottom, open a
-//! menu on a row, or fold the whole thing up to its title bar.
+//! menu on a row, or fold the whole thing up to its title bar. A right-click
+//! on the title bar changes what the card shows and how.
 
 use std::time::Duration;
 
@@ -8,20 +9,43 @@ use chrono::Duration as Days;
 use dioxus::desktop::tao::dpi::PhysicalSize;
 use dioxus::desktop::{use_window, DesktopContext};
 use dioxus::prelude::*;
-use todo_core::{Date, Id, Todo};
+use todo_core::{settings::Layer, Date, Id, Todo};
 
 use crate::{
-    components::{drag::drag_handlers, fields, todo_menu::TodoMenu, Checkbox, Icon},
+    components::{
+        drag::{drag_handlers, press_handlers},
+        fields,
+        menu::{self, Item, MenuFrame, Separator, Toggle},
+        todo_menu::TodoMenu,
+        Checkbox, Icon,
+    },
     platform,
     state::{App, DragPayload, MenuAt, ViewMode},
-    windows::{self, hwnd, remember_float, use_passive, use_stacking, Kind, FRAME},
+    windows::{self, hwnd, remember_float, settings, use_passive, use_stacking, Kind, FRAME},
 };
 
 /// Height of the float's title bar, in logical pixels.
 pub const HEAD: f64 = 46.0;
 
+/// What has to stay visible below the title bar of an open card: a row and
+/// the add field.
+const BODY_MIN: f64 = 36.0 + 50.0;
+
+/// Smallest size of the float's window, in logical pixels: wide enough for
+/// its title bar, and as high as the folded-up bar, or as an open card with
+/// one row, whichever it is now. The window is resized from the corner grip
+/// and at its edges, so this is what stops it being dragged too small.
+pub fn min_size(collapsed: bool) -> (f64, f64) {
+    let height = if collapsed { HEAD } else { HEAD + BODY_MIN };
+    (200.0 + 2.0 * FRAME, height + 2.0 * FRAME)
+}
+
 /// Put the cursor in the add field.
 const FOCUS_ADD: &str = "document.querySelector('.float-add')?.focus()";
+
+/// Room the title bar's menu needs. Matches the stylesheet.
+const MENU_WIDTH: i32 = 248;
+const MENU_HEIGHT: i32 = 7 * menu::ITEM + menu::SEPARATOR + menu::PADDING;
 
 #[component]
 pub fn FloatWindow(app: App) -> Element {
@@ -35,11 +59,12 @@ pub fn FloatWindow(app: App) -> Element {
     use_passive(app, Kind::Float);
     use_hook(move || watch_for_edge(app, for_hook));
 
-    let (opacity, only_open, show_all, tag, collapsed) = {
+    let (opacity, hover_opaque, only_open, show_all, tag, collapsed) = {
         let settings = app.settings.read();
         let float = &settings.widgets.float;
         (
             float.opacity,
+            float.hover_opaque,
             float.only_open,
             float.show_all_open,
             float.tag.clone(),
@@ -48,9 +73,13 @@ pub fn FloatWindow(app: App) -> Element {
     };
     let selected = app.ui.read().selected;
     let today = app.today();
-    let (renaming, menu) = {
+    let (renaming, menu, bar_menu) = {
         let ui = app.ui.read();
-        (ui.renaming.filter(|_| ui.renaming_in_float), ui.menu)
+        (
+            ui.renaming.filter(|_| ui.renaming_in_float),
+            ui.menu,
+            ui.float_menu,
+        )
     };
     let left = {
         let runtime = app.runtime.read();
@@ -130,7 +159,14 @@ pub fn FloatWindow(app: App) -> Element {
     };
     // Dragging the bar moves the window; a click or a double-click still works.
     let drag = drag_handlers(desktop.clone());
-    let (on_title, on_chevron, on_add, for_focus) = (
+    // Dragging the corner grip resizes the window, in the system's own loop.
+    let resize = press_handlers(
+        desktop.clone(),
+        Callback::new(|window| windows::begin_resize(&window)),
+    );
+    let (on_title, on_chevron, on_add, for_focus, on_fold, on_menu_expand) = (
+        desktop.clone(),
+        desktop.clone(),
         desktop.clone(),
         desktop.clone(),
         desktop.clone(),
@@ -141,13 +177,21 @@ pub fn FloatWindow(app: App) -> Element {
     rsx! {
         div {
             class: "card float key-root",
-            style: "opacity:{opacity}",
+            class: if hover_opaque { "hover-opaque" } else { "" },
+            // While the menu of a row is open the pointer is over the menu's
+            // scrim, not the card; keep the card clear all the same. (Not for
+            // the bar's menu: it has the opacity slider, and the card should
+            // show what it sets.)
+            class: if hover_opaque && menu.is_some() { "opaque" } else { "" },
+            style: "--float-opacity:{opacity}",
             onkeydown: move |evt| {
                 if evt.data().is_composing() {
                     return;
                 }
                 let ctrl = evt.data().modifiers().contains(Modifiers::CONTROL);
                 match evt.data().key() {
+                    // A menu on top goes first; only then the float itself.
+                    Key::Escape if menu.is_some() || bar_menu.is_some() => app.close_menu(),
                     Key::Escape => windows::hide(&app, Kind::Float),
                     Key::Character(letter) if ctrl && (letter == "n" || letter == "N") => {
                         evt.prevent_default();
@@ -160,15 +204,26 @@ pub fn FloatWindow(app: App) -> Element {
                 onmousedown: move |evt| drag.down.call(evt),
                 onmousemove: move |evt| drag.r#move.call(evt),
                 onmouseup: move |evt| drag.up.call(evt),
+                // The bar's own menu; a folded bar opens up instead, there is
+                // no room for a menu in it.
+                oncontextmenu: move |evt| {
+                    evt.prevent_default();
+                    if collapsed {
+                        set_collapsed(&app, &on_menu_expand, false);
+                        return;
+                    }
+                    let point = evt.data().client_coordinates();
+                    app.open_float_menu(point.x as i32, point.y as i32);
+                },
                 div {
                     class: "float-title",
-                    title: if collapsed { "点击展开，拖动移动" } else { "拖动移动浮窗，双击打开主窗口" },
+                    title: if collapsed { "点击展开，拖动移动" } else { "拖动移动浮窗，双击打开主窗口，右键更多" },
                     onclick: move |_| {
                         if collapsed {
                             set_collapsed(&app, &on_title, false);
                         }
                     },
-                    ondoubleclick: move |_| windows::show_main(&app),
+                    ondoubleclick: move |_| windows::summon_main(&app),
                     span { class: "float-day", "{heading}" }
                     if collapsed && open_count > 0 { span { class: "badge", "{open_count}" } }
                 }
@@ -206,7 +261,7 @@ pub fn FloatWindow(app: App) -> Element {
                     class: "icon-btn small",
                     title: "打开主窗口",
                     onmousedown: move |evt| evt.stop_propagation(),
-                    onclick: move |_| windows::show_main(&app),
+                    onclick: move |_| windows::summon_main(&app),
                     Icon { name: "open" }
                 }
                 button {
@@ -276,10 +331,80 @@ pub fn FloatWindow(app: App) -> Element {
                         }
                     }
                 }
+                // The corner to drag to make the card bigger or smaller.
+                div {
+                    class: "float-grip",
+                    title: "拖动调整大小",
+                    onmousedown: move |evt| resize.down.call(evt),
+                    onmousemove: move |evt| resize.r#move.call(evt),
+                    onmouseup: move |evt| resize.up.call(evt),
+                }
             }
         }
         if let Some(at) = menu.filter(|at| at.in_float) {
             TodoMenu { app, key: "{at.id}", at }
+        }
+        if let Some(at) = bar_menu {
+            FloatMenu { app, key: "{at.0},{at.1}", at, on_fold: move |_| set_collapsed(&app, &on_fold, true) }
+        }
+    }
+}
+
+/// The menu of the title bar: what the card shows and how, right where it is.
+#[component]
+fn FloatMenu(app: App, at: (i32, i32), on_fold: Callback) -> Element {
+    let (only_open, show_all, edge_hide, opacity, layer, embed) = {
+        let settings = app.settings.read();
+        let float = &settings.widgets.float;
+        (
+            float.only_open,
+            float.show_all_open,
+            float.edge_hide,
+            float.opacity,
+            float.layer,
+            float.embed,
+        )
+    };
+
+    rsx! {
+        MenuFrame { x: at.0, y: at.1, width: MENU_WIDTH, height: MENU_HEIGHT, onclose: move |_| app.close_menu(),
+            Item { icon: "chevron", label: "收起成一条", hint: "", onclick: move |_| { app.close_menu(); on_fold.call(()); } }
+            Separator {}
+            Toggle { on: only_open, label: "只显示未完成", hint: "", onclick: move |_| settings::change(&app, |settings| settings.widgets.float.only_open = !only_open) }
+            Toggle { on: show_all, label: "显示全部未完成", hint: "", onclick: move |_| settings::change(&app, |settings| settings.widgets.float.show_all_open = !show_all) }
+            Toggle { on: edge_hide, label: "贴边自动隐藏", hint: "", onclick: move |_| settings::change(&app, |settings| settings.widgets.float.edge_hide = !edge_hide) }
+            div { class: "menu-slider",
+                span { "透明度" }
+                input {
+                    r#type: "range", min: "20", max: "100", step: "5",
+                    value: "{(opacity * 100.0) as u32}",
+                    oninput: move |evt| settings::change(&app, |settings| settings.widgets.float.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
+                }
+                span { class: "value", "{(opacity * 100.0) as u32}%" }
+            }
+            div { class: "menu-choice",
+                span { "显示方式" }
+                div { class: "seg",
+                    for (choice, label) in [(Layer::Top, "置顶"), (Layer::Normal, "普通"), (Layer::Bottom, "置底")] {
+                        button {
+                            key: "{label}",
+                            class: if !embed && layer == choice { "on" } else { "" },
+                            onclick: move |_| settings::change(&app, |settings| {
+                                settings.widgets.float.embed = false;
+                                settings.widgets.float.layer = choice;
+                            }),
+                            "{label}"
+                        }
+                    }
+                    button {
+                        class: if embed { "on" } else { "" },
+                        title: "嵌入桌面：排在所有窗口后面，Win+D 也不消失",
+                        onclick: move |_| settings::change(&app, |settings| settings.widgets.float.embed = true),
+                        "桌面"
+                    }
+                }
+            }
+            Item { icon: "settings", label: "更多设置…", hint: "", onclick: move |_| { app.close_menu(); windows::show(&app, Kind::Settings); } }
         }
     }
 }
@@ -398,6 +523,9 @@ fn FloatRow(
                     span { class: if todo.done { "title done" } else { "title" }, "{todo.title}" }
                     if !opened {
                         span { class: "float-meta",
+                            if todo.pinned {
+                                span { class: "badge pin", title: "已置顶", Icon { name: "pin" } }
+                            }
                             if from_other_day {
                                 span { class: if overdue { "badge late" } else { "badge" }, "{date_text}" }
                             }
@@ -549,17 +677,18 @@ fn focus_add(desktop: &DesktopContext) {
 
 /// Fold the float up to its title bar, or open it back to the size it had.
 fn set_collapsed(app: &App, desktop: &DesktopContext, collapsed: bool) {
-    let size = desktop.inner_size();
-    let height = if collapsed {
-        ((HEAD + 2.0 * FRAME) * desktop.scale_factor()) as u32
-    } else {
-        app.env()
-            .rect("float")
-            .map(|rect| rect.h)
-            .unwrap_or(size.height)
-    };
-    desktop.set_inner_size(PhysicalSize::new(size.width, height));
+    let width = desktop.inner_size().width;
+    // Read before the setting says it is folded: the height to open back to.
+    let open_height = app.env().rect("float").map(|rect| rect.h);
     app.settings_edit(|settings| settings.widgets.float.collapsed = collapsed);
+    // The smallest size follows: a folded bar is lower than an open card may be.
+    windows::set_float_min_size(app, desktop);
+    let height = match (collapsed, open_height) {
+        (true, _) => ((HEAD + 2.0 * FRAME) * desktop.scale_factor()) as u32,
+        (false, Some(height)) => height,
+        (false, None) => desktop.inner_size().height,
+    };
+    desktop.set_inner_size(PhysicalSize::new(width, height));
     app.save_settings();
 }
 

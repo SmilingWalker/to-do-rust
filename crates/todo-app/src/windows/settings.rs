@@ -144,6 +144,9 @@ pub fn SettingsWindow(app: App) -> Element {
                     Row { title: "点击时不抢焦点", hint: "点浮窗不会打断正在用的程序，只有点进它的输入框时才取走键盘",
                         Switch { on: settings.widgets.float.passive, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.float.passive = on)) }
                     }
+                    Row { title: "鼠标放上去时变为不透明", hint: "平时按上面的透明度显示，鼠标移到浮窗上时完全清晰，移开后恢复",
+                        Switch { on: settings.widgets.float.hover_opaque, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.float.hover_opaque = on)) }
+                    }
                 }
 
                 section { h2 { "便签与桌面日历" }
@@ -159,6 +162,9 @@ pub fn SettingsWindow(app: App) -> Element {
                             oninput: move |evt| change(&app, |settings| settings.widgets.notes.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
                         }
                     }
+                    Row { title: "便签点击时不抢焦点", hint: "点便签不会打断正在用的程序，只有点进它的输入框时才取走键盘",
+                        Switch { on: settings.widgets.notes.passive, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.notes.passive = on)) }
+                    }
                     Row { title: "日历层级", hint: String::new(),
                         { layer_choice(&app,  settings.widgets.calendar.layer,  |settings, layer| settings.widgets.calendar.layer = layer) }
                     }
@@ -170,6 +176,9 @@ pub fn SettingsWindow(app: App) -> Element {
                             value: "{(settings.widgets.calendar.opacity * 100.0) as u32}",
                             oninput: move |evt| change(&app, |settings| settings.widgets.calendar.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
                         }
+                    }
+                    Row { title: "日历点击时不抢焦点", hint: "点日历不会打断正在用的程序",
+                        Switch { on: settings.widgets.calendar.passive, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.calendar.passive = on)) }
                     }
                     Row { title: "小部件自动对齐", hint: "拖到屏幕边缘或另一个窗口旁边时自动贴近、对齐",
                         Switch { on: settings.snap_widgets, onchange: Callback::new(move |on| change(&app, |settings| settings.snap_widgets = on)) }
@@ -195,6 +204,9 @@ pub fn SettingsWindow(app: App) -> Element {
                             value: "{(settings.widgets.clock.opacity * 100.0) as u32}",
                             oninput: move |evt| change(&app, |settings| settings.widgets.clock.opacity = evt.value().parse::<f32>().unwrap_or(90.0) / 100.0),
                         }
+                    }
+                    Row { title: "点击时不抢焦点", hint: "点时钟不会打断正在用的程序",
+                        Switch { on: settings.widgets.clock.passive, onchange: Callback::new(move |on| change(&app, |settings| settings.widgets.clock.passive = on)) }
                     }
                     div { class: "field",
                         label { "城市" }
@@ -313,7 +325,7 @@ pub fn SettingsWindow(app: App) -> Element {
 }
 
 /// Change a setting and save it right away.
-fn change(app: &App, change: impl FnOnce(&mut Settings)) {
+pub(crate) fn change(app: &App, change: impl FnOnce(&mut Settings)) {
     app.settings_edit(change);
     app.save_settings();
 }

@@ -73,6 +73,8 @@ pub struct WidgetSettings {
     /// Never take the keyboard focus when clicked: the window you were working
     /// in keeps it. A text field in the widget still takes it when you type.
     pub passive: bool,
+    /// Go fully opaque while the pointer is over a translucent widget.
+    pub hover_opaque: bool,
 }
 
 impl Default for WidgetSettings {
@@ -90,6 +92,7 @@ impl Default for WidgetSettings {
             tag: None,
             collapsed: false,
             passive: true,
+            hover_opaque: true,
         }
     }
 }
