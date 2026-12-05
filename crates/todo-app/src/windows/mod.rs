@@ -191,6 +191,20 @@ pub fn hwnd(window: &DesktopContext) -> HWND {
 /// stylesheet.
 pub const FRAME: f64 = 10.0;
 
+/// A window over which the page draws a rounded card, with whatever is
+/// behind it showing around the card.
+///
+/// The webview is composed straight onto the screen, with no redirection
+/// surface. With the blur-behind surface that frameless transparent windows
+/// usually rely on, whatever is under the webview shows through wherever the
+/// page is transparent, and WebView2 runtime 158 paints that white: every
+/// window came with an opaque white margin around its card.
+pub fn transparent(builder: WindowBuilder) -> WindowBuilder {
+    builder
+        .with_transparent(true)
+        .with_no_redirection_bitmap(true)
+}
+
 fn config(app: &App, kind: Kind) -> Config {
     let saved = app.env().rect(kind.key());
     let (width, height) = kind.default_size(app);
@@ -205,8 +219,7 @@ fn config(app: &App, kind: Kind) -> Config {
         // Peeked, not read: this also runs from a global shortcut, outside the runtime.
         .with_focusable(!stays_quiet(&app.settings.peek(), kind))
         .with_focused(kind.wants_focus());
-    // Every window is a rounded card drawn by the page over a transparent window.
-    builder = builder.with_transparent(true);
+    builder = transparent(builder);
     if kind.is_widget() {
         builder = builder.with_always_on_top(true);
     }
@@ -264,7 +277,10 @@ pub fn on_screen(rect: WindowRect) -> Option<WindowRect> {
 pub fn show(app: &App, kind: Kind) {
     let app = *app;
     let env = app.env();
-    if let Some(window) = env.windows.borrow().open.get(&kind).cloned() {
+    // Cloned out first: `present` writes to the table, which must not be
+    // borrowed by then (a temporary in an `if let` lives through its block).
+    let open = env.windows.borrow().open.get(&kind).cloned();
+    if let Some(window) = open {
         present(&app, &window, kind);
         return;
     }
@@ -281,6 +297,7 @@ pub fn show(app: &App, kind: Kind) {
         let opened = main.new_window(dom, config).try_resolve().await;
         match opened {
             Ok(window) => {
+                platform::win32::hide_border(hwnd(&window));
                 app.env()
                     .windows
                     .borrow_mut()
@@ -395,6 +412,7 @@ pub fn activate_input(window: &DesktopContext) {
     platform::win32::activate(hwnd(window));
 }
 
+/// Get a window ready to be on screen, and show it.
 fn present(app: &App, window: &DesktopContext, kind: Kind) {
     app.env().windows.borrow_mut().shown.insert(kind);
     if kind == Kind::Toast {
@@ -403,8 +421,13 @@ fn present(app: &App, window: &DesktopContext, kind: Kind) {
     // Focusable or not before it shows: a window that does not activate is
     // shown without taking the focus.
     apply_passive(app, window, kind);
-    window.set_visible(true);
     apply_stacking(app, window, kind);
+    reveal(window, kind);
+}
+
+/// Put a window on screen, with the focus if it is a window that takes it.
+fn reveal(window: &DesktopContext, kind: Kind) {
+    window.set_visible(true);
     if kind.wants_focus() {
         window.set_focus();
     }
@@ -754,19 +777,22 @@ pub fn use_key_forwarding() {
 
 // ----- the root of every secondary window
 
-/// Put a window back on screen once its page has loaded.
+/// Show a window once its page has loaded, or keep it hidden if it was
+/// closed in the meantime.
 ///
-/// The webview layer sets the visibility of every new window when its page is
-/// ready, going by whether the main window was visible when it was created.
+/// The webview layer sets the visibility of every window whose page has just
+/// loaded, going by whether the main window was visible when it was created.
 /// After a start at login that stays in the tray, the main window was created
-/// hidden, so each widget is hidden again right after it is shown (and again
-/// whenever its page reloads). This runs after that and undoes it; a window
-/// that was hidden on purpose stays hidden, since [`hide`] forgets it first.
+/// hidden, so that would hide each widget (and do it again whenever its page
+/// reloads). This runs after that and undoes it: a window that is meant to be
+/// on screen is shown, and one that was closed on purpose stays hidden.
 fn use_shown_again(app: App, kind: Kind) {
     let desktop = use_window();
     use_effect(move || {
         if app.env().windows.borrow().is_shown(kind) {
-            desktop.set_visible(true);
+            reveal(&desktop, kind);
+        } else {
+            desktop.set_visible(false);
         }
     });
 }

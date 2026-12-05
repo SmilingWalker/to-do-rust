@@ -78,12 +78,10 @@ fn main_config(paths: &Paths, settings: &Settings, autostart: bool) -> Config {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<HashMap<String, WindowRect>>(&bytes).ok())
         .and_then(|rects| rects.get("main").copied());
-    let mut window = WindowBuilder::new()
+    let mut window = windows::transparent(WindowBuilder::new())
         .with_title(app::APP_NAME)
         .with_decorations(false)
         .with_resizable(true)
-        // The page draws a rounded card with a transparent margin around it.
-        .with_transparent(true)
         .with_min_inner_size(LogicalSize::new(
             400.0 + 2.0 * windows::FRAME,
             480.0 + 2.0 * windows::FRAME,

@@ -14,7 +14,7 @@ pub fn ToastWindow(app: App) -> Element {
     use_effect(move || {
         let count = app.runtime.read().toasts.len();
         if count == 0 {
-            desktop.set_visible(false);
+            windows::hide(&app, windows::Kind::Toast);
         } else {
             windows::place_toast(&app, &desktop);
         }
