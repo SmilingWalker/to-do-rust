@@ -1,10 +1,12 @@
-//! The week strip under the toolbar: pick a day, or drop a todo on a day to move it.
+//! The week of round day buttons under the date: pick a day, or drop a todo
+//! on a day to move it. Today is filled with the app's gradient, the chosen
+//! day has a ring around it.
 
-use chrono::Duration;
+use chrono::{Datelike, Duration};
 use dioxus::prelude::*;
 use todo_core::{query::DaySummary, Date};
 
-use crate::state::App;
+use crate::{components::Icon, state::App};
 
 #[component]
 pub fn DateStrip(app: App) -> Element {
@@ -43,28 +45,27 @@ pub fn DateStrip(app: App) -> Element {
 
     rsx! {
         div { class: "strip",
-            button {
-                class: "arrow",
-                title: "上一周",
-                onclick: move |_| {
-                    let start = app.ui.peek().strip_start;
-                    app.ui_edit(|ui| ui.strip_start = shift_weeks(start, -7));
-                },
-                "‹"
-            }
             div { class: "days",
                 for (date, summary, marker, is_rest) in days {
                     {
                         let is_selected = date == selected;
                         let is_today = date == today;
                         let is_over = *over.read() == Some(date);
+                        let label = format!(
+                            "{} {}{}",
+                            todo_core::text::iso(date),
+                            todo_core::Weekday::of(date).zh(),
+                            marker.map(|marker| format!("（{marker}）")).unwrap_or_default()
+                        );
                         rsx! {
                             button {
                                 key: "{date}",
-                                class: if is_selected { "day selected" } else { "day" },
+                                class: "day",
+                                class: if is_selected { "selected" } else { "" },
                                 class: if is_today { "today" } else { "" },
-                                class: if is_rest { "rest" } else { "" },
+                                class: if summary.total > 0 { "has" } else { "" },
                                 class: if is_over { "drop" } else { "" },
+                                title: "{label}",
                                 onclick: move |_| app.select_day(date),
                                 ondragover: move |evt| {
                                     evt.prevent_default();
@@ -81,23 +82,40 @@ pub fn DateStrip(app: App) -> Element {
                                         }
                                     }
                                 },
-                                if summary.total > 0 { span { class: "dot" } }
-                                span { class: "weekday", "{todo_core::Weekday::of(date).zh()}" }
-                                span { class: "date", "{todo_core::text::month_day(date)}" }
-                                if let Some(marker) = marker { span { class: "rest", "{marker}" } }
+                                span { class: "weekday", "{todo_core::Weekday::of(date).zh_short()}" }
+                                span { class: "num", "{date.day()}" }
+                                // Under the circle: a day off, or a dot when the day has todos.
+                                span { class: "mark",
+                                    if let Some(marker) = marker {
+                                        span { class: if is_rest { "rest" } else { "work" }, "{marker}" }
+                                    } else if summary.total > 0 {
+                                        span { class: "pip" }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            button {
-                class: "arrow",
-                title: "下一周",
-                onclick: move |_| {
-                    let start = app.ui.peek().strip_start;
-                    app.ui_edit(|ui| ui.strip_start = shift_weeks(start, 7));
-                },
-                "›"
+            div { class: "strip-nav",
+                button {
+                    class: "icon-btn",
+                    title: "上一周",
+                    onclick: move |_| {
+                        let start = app.ui.peek().strip_start;
+                        app.ui_edit(|ui| ui.strip_start = shift_weeks(start, -1));
+                    },
+                    Icon { name: "back" }
+                }
+                button {
+                    class: "icon-btn flip",
+                    title: "下一周",
+                    onclick: move |_| {
+                        let start = app.ui.peek().strip_start;
+                        app.ui_edit(|ui| ui.strip_start = shift_weeks(start, 1));
+                    },
+                    Icon { name: "back" }
+                }
             }
         }
     }
@@ -122,4 +140,27 @@ pub fn day_label(day: Date, today: Date) -> (String, bool) {
         ),
     };
     (label, day < today)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Datelike;
+
+    use todo_core::Date;
+
+    use super::shift_weeks;
+
+    #[test]
+    fn a_week_is_seven_days() {
+        // The arrows of the strip once passed 7 for "a week", and jumped seven.
+        let friday = Date::from_ymd_opt(2026, 12, 4).unwrap();
+        let next = shift_weeks(friday, 1);
+        assert_eq!((next.year(), next.month(), next.day()), (2026, 12, 11));
+        assert_eq!(
+            shift_weeks(friday, -1),
+            Date::from_ymd_opt(2026, 11, 27).unwrap()
+        );
+        // Out of range: the date itself, rather than a panic.
+        assert_eq!(shift_weeks(Date::MAX, 1), Date::MAX);
+    }
 }

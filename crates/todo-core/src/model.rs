@@ -113,6 +113,19 @@ impl Weekday {
         }
     }
 
+    /// The day on its own, as on a calendar: 一 … 日.
+    pub fn zh_short(self) -> &'static str {
+        match self {
+            Weekday::Mon => "一",
+            Weekday::Tue => "二",
+            Weekday::Wed => "三",
+            Weekday::Thu => "四",
+            Weekday::Fri => "五",
+            Weekday::Sat => "六",
+            Weekday::Sun => "日",
+        }
+    }
+
     /// Lower-case name as stored in JSON.
     pub const fn name(self) -> &'static str {
         match self {
@@ -431,4 +444,16 @@ pub struct TagDef {
     pub name: String,
     pub color: Color,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Weekday;
+
+    #[test]
+    fn short_weekday_is_the_long_one_without_the_prefix() {
+        for day in Weekday::ALL {
+            assert_eq!(day.zh().strip_prefix('周'), Some(day.zh_short()));
+        }
+    }
 }

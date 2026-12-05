@@ -368,7 +368,29 @@ fn MainWindow(app: App) -> Element {
         ViewMode::Inbox => "收集箱是空的\n没有日期的待办放在这里",
         ViewMode::AllOpen => "没有未完成的待办",
     };
-    let today_pill = view == ViewMode::Day && selected != today;
+    let show_back = view == ViewMode::Day && selected != today;
+    // The ring shows how far a day has got: the one listed, or today in the
+    // other views.
+    let ring_day = if view == ViewMode::Day {
+        selected
+    } else {
+        today
+    };
+    let (day_total, day_done) = app.with_store(|store| {
+        let todos = store.todos_on(ring_day);
+        let total = todos.len();
+        (total, todos.iter().filter(|todo| todo.done).count())
+    });
+    // Nothing done yet on a day without todos: an empty ring.
+    let percent = (day_done * 100).checked_div(day_total).unwrap_or(0);
+    let ring_text = if day_total == 0 {
+        "–".to_string()
+    } else {
+        format!("{percent}%")
+    };
+    let date_text = format!("{}月{}日", ring_day.month(), ring_day.day());
+    let weekday = todo_core::Weekday::of(ring_day).zh();
+    let distance = todo_core::text::distance(ring_day, today).label();
     // Another window asked for the quick-add field (tray, shortcut, the
     // float): the cursor goes there, unless something is open here. What was
     // handled last is kept behind a pointer: the hook hands out copies.
@@ -389,36 +411,48 @@ fn MainWindow(app: App) -> Element {
             class: "app key-root",
             onkeydown: move |evt| window_keys(&app, &order, &evt),
             TitleBar { app }
-            div { class: "head",
-                div { class: "head-row",
-                    div { class: "seg",
-                        for (mode, label) in [(ViewMode::Day, "当天"), (ViewMode::AllOpen, "全部未完成"), (ViewMode::Inbox, "收集箱")] {
-                            button {
-                                key: "{label}",
-                                class: if view == mode { "on" } else { "" },
-                                onclick: move |_| app.set_view(mode),
-                                "{label}"
+            div { class: "day-head",
+                div { class: "day-top",
+                    div {
+                        class: "ring",
+                        style: "--p:{percent}%",
+                        title: if day_total == 0 { "这一天还没有待办" } else { "这一天已完成 {day_done} / {day_total}" },
+                        span { "{ring_text}" }
+                    }
+                    div { class: "day-text",
+                        div { class: "day-line",
+                            span { class: "day-date", "{date_text}" }
+                            span { class: "day-weekday", "{weekday}" }
+                            span { class: "day-tag", "{distance}" }
+                            if show_back {
+                                button { class: "link", onclick: move |_| app.select_day(today), "回到今天" }
                             }
                         }
                     }
-                    span { class: "count", "{count_text}" }
-                    span { class: "spacer" }
-                    FocusButton { app }
-                    CountdownChip { app }
-                    button {
-                        class: if panel == Some(Panel::Menu) { "icon-btn round on" } else { "icon-btn round" },
-                        title: "菜单",
-                        onclick: move |_| app.toggle_panel(Panel::Menu),
-                        Icon { name: "more" }
-                    }
-                }
-                if view == ViewMode::Day {
-                    div { class: "strip-row",
-                        DateStrip { app }
-                        if today_pill {
-                            button { class: "chip today-pill", onclick: move |_| app.select_day(today), "回到今天" }
+                    div { class: "tools",
+                        FocusButton { app }
+                        CountdownChip { app }
+                        button {
+                            class: if panel == Some(Panel::Menu) { "icon-btn on" } else { "icon-btn" },
+                            title: "菜单",
+                            onclick: move |_| app.toggle_panel(Panel::Menu),
+                            Icon { name: "more" }
                         }
                     }
+                }
+                div { class: "tabs",
+                    for (mode, label) in [(ViewMode::Day, "当天"), (ViewMode::AllOpen, "全部未完成"), (ViewMode::Inbox, "收集箱")] {
+                        button {
+                            key: "{label}",
+                            class: if view == mode { "tab on" } else { "tab" },
+                            onclick: move |_| app.set_view(mode),
+                            "{label}"
+                        }
+                    }
+                    span { class: "count", "{count_text}" }
+                }
+                if view == ViewMode::Day {
+                    DateStrip { app }
                 }
             }
             QuickBar { app }
@@ -555,7 +589,11 @@ fn window_keys(app: &App, order: &[Id], evt: &Event<KeyboardData>) {
                 );
             }
         }
-        Key::ContextMenu => app.menu_selected(96, 140),
+        Key::ContextMenu => {
+            // Our own menu, not the browser's.
+            evt.prevent_default();
+            app.menu_selected(96, 240);
+        }
         _ => {}
     }
 }
@@ -579,7 +617,10 @@ fn TitleBar(app: App) -> Element {
             onmousedown: move |evt| drag.down.call(evt),
             onmousemove: move |evt| drag.r#move.call(evt),
             onmouseup: move |evt| drag.up.call(evt),
-            span { class: "app-title", "{APP_NAME}" }
+            span { class: "brand",
+                span { class: "brand-mark", Icon { name: "check" } }
+                span { class: "app-title", "{APP_NAME}" }
+            }
             span { class: "titlebar-tools",
                 button {
                     class: if pinned { "icon-btn win on" } else { "icon-btn win" },
@@ -621,7 +662,7 @@ fn FocusButton(app: App) -> Element {
             let left = (timer.ends - now).num_seconds().max(0);
             rsx! {
                 button {
-                    class: "pill running",
+                    class: "tool running",
                     title: "专注中，点击停止",
                     onclick: move |_| app.stop_pomodoro(),
                     Icon { name: "stop" }
@@ -631,10 +672,11 @@ fn FocusButton(app: App) -> Element {
         }
         None => rsx! {
             button {
-                class: if open { "pill on" } else { "pill" },
+                class: if open { "tool focus on" } else { "tool focus" },
+                title: "开始一个专注计时",
                 onclick: move |_| app.toggle_panel(Panel::Pomodoro),
                 Icon { name: "play" }
-                "专注"
+                span { class: "label", "专注" }
             }
         },
     }
@@ -651,7 +693,7 @@ fn PomodoroPanel(app: App) -> Element {
         div { class: "scrim", onclick: move |_| app.close_panel() }
         div {
             class: "popover",
-            style: "top:96px; right:150px; width:260px",
+            style: "top:104px; right:90px; width:260px",
             onclick: move |evt| evt.stop_propagation(),
             onkeydown: move |evt| {
                 evt.stop_propagation();
@@ -706,13 +748,15 @@ fn CountdownChip(app: App) -> Element {
             .map(|(countdown, left)| (countdown.name.clone(), query::remaining_label(left)))
     });
     let open = app.ui.read().panel == Some(Panel::Countdowns);
+    let empty = next.is_none();
     let (caption, value) = match next {
         Some((name, left)) => (format!("距离{name}"), left),
         None => ("倒计时".to_string(), "未设置".to_string()),
     };
     rsx! {
         button {
-            class: if open { "pill countdown on" } else { "pill countdown" },
+            class: if open { "tool countdown on" } else { "tool countdown" },
+            class: if empty { "empty" } else { "" },
             title: "设置倒计时（如下班时间）",
             onclick: move |_| app.toggle_panel(Panel::Countdowns),
             Icon { name: "timer" }
@@ -722,7 +766,7 @@ fn CountdownChip(app: App) -> Element {
     }
 }
 
-/// The dropdown behind the smiley button.
+/// The dropdown under the "⋯" button of the main window.
 #[component]
 fn MainMenu(app: App) -> Element {
     let sync_running = app.runtime.read().sync.running;
@@ -730,7 +774,7 @@ fn MainMenu(app: App) -> Element {
         div { class: "scrim", onclick: move |_| app.close_panel() }
         div {
             class: "popover",
-            style: "top:64px; right:16px; min-width:210px",
+            style: "top:104px; right:31px; min-width:210px",
             onclick: move |evt| evt.stop_propagation(),
             MenuEntry { icon: "calendar", label: "月总览", hint: "", onclick: move |_| { app.close_panel(); windows::toggle(&app, Kind::Overview); } }
             MenuEntry { icon: "check", label: "周回顾", hint: "看这周完成了什么", onclick: move |_| { app.close_panel(); windows::show(&app, Kind::Review); } }

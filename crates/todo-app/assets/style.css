@@ -34,6 +34,7 @@ button {
 }
 
 button:disabled { cursor: default; opacity: .45; }
+button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -71,8 +72,8 @@ button:disabled { cursor: default; opacity: .45; }
     white-space: nowrap;
 }
 .btn:hover { background: var(--border); color: var(--text); }
-.btn.primary { background: var(--primary); color: #fff; }
-.btn.primary:hover { filter: brightness(1.06); background: var(--primary); color: #fff; }
+.btn.primary { background: var(--grad); color: #fff; box-shadow: var(--shadow-grad); }
+.btn.primary:hover { filter: brightness(1.08); color: #fff; }
 .btn.danger { color: var(--danger); }
 .btn.small { height: 26px; padding: 0 12px; font-size: 12px; }
 
@@ -116,28 +117,46 @@ button:disabled { cursor: default; opacity: .45; }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--panel-2); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
 
-.pill {
+/* A quiet text button with an icon, for the tools beside the date. */
+.tool {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     gap: 6px;
-    height: 32px;
-    padding: 0 12px 0 10px;
-    border-radius: 999px;
-    background: var(--panel-2);
-    border: 1px solid var(--border);
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
     color: var(--text-2);
     font-size: 13px;
     white-space: nowrap;
 }
-.pill:hover { background: var(--hover); color: var(--text); }
-.pill.on { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
-.pill.running { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
-.pill svg { width: 14px; height: 14px; }
-.pill .sub { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
-.pill.countdown { max-width: 260px; }
-.pill .value { color: var(--text); font-weight: 600; font-size: 14px; }
+.tool:hover { background: var(--hover); color: var(--text); }
+.tool.on, .tool.running { background: var(--primary-soft); color: var(--primary); }
+.tool.running { font-weight: 600; }
+.tool svg { width: 15px; height: 15px; flex: none; fill: currentColor; }
+.tool .sub { font-size: 12px; color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tool.countdown { max-width: 210px; min-width: 0; }
+.tool .value { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+/* Nothing counted down yet: say so quietly. */
+.tool.countdown.empty .value { color: var(--text-3); font-weight: 400; }
 .mono { font-variant-numeric: tabular-nums; }
+
+/* A text link that does something, in a line of text. */
+.link { color: var(--primary); font-size: 12px; padding: 2px 6px; margin-left: -4px; border-radius: 6px; white-space: nowrap; }
+.link:hover { background: var(--primary-soft); }
+
+/* How far a day has got, as a ring: `--p` is the share done. */
+.ring { position: relative; flex: none; width: 48px; height: 48px; display: inline-flex; align-items: center; justify-content: center; --ring-w: 4px; }
+.ring::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(var(--grad-a), var(--grad-b) var(--p, 0%), var(--ring-track) 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring-w)), #000 calc(100% - var(--ring-w)));
+    mask: radial-gradient(farthest-side, transparent calc(100% - var(--ring-w)), #000 calc(100% - var(--ring-w)));
+}
+.ring > span { position: relative; font-size: 11px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
+.ring.mini { width: 18px; height: 18px; --ring-w: 3px; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
@@ -153,7 +172,6 @@ button:disabled { cursor: default; opacity: .45; }
 .chip:hover { border-color: var(--text-3); color: var(--text); }
 .chip.on { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
 .chip.danger:hover { color: var(--danger); border-color: var(--danger); }
-.today-pill { height: 28px; }
 
 .switch { position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--border); flex: none; transition: background .15s; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
@@ -236,7 +254,14 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 
 /* ---------- main window ---------- */
 
+/* The head is a date, not a toolbar: a ring for how far the day has got, the
+   date in large type with the tools beside it, the three lists as tabs, and
+   (for a single day) a week of round day buttons. */
+
 .app { position: relative; }
+
+/* A faint wash of the app's blue under the head, to set it off from the list. */
+.app::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 190px; background: linear-gradient(180deg, var(--wash), transparent); pointer-events: none; }
 
 .titlebar {
     flex: none;
@@ -244,64 +269,101 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 0 8px 0 16px;
+    padding: 0 12px 0 16px;
 }
-.app-title { flex: 1; font-size: 12px; font-weight: 600; letter-spacing: .5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.brand-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: var(--grad); color: #fff; box-shadow: var(--shadow-grad); }
+.brand-mark svg { width: 12px; height: 12px; }
+.app-title { font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titlebar-tools { display: flex; gap: 2px; }
 .icon-btn.win { width: 26px; height: 26px; color: var(--text-3); }
 .icon-btn.win:hover { color: var(--text); }
 .icon-btn.win.close:hover { background: var(--danger); color: #fff; }
 
-.head { flex: none; padding: 0 16px; }
-.head-row { display: flex; align-items: center; gap: 8px; }
-.head-row .count { font-size: 12px; color: var(--text-3); margin-left: 4px; white-space: nowrap; }
-.spacer { flex: 1; }
+.day-head { flex: none; padding: 8px 20px 0; container-type: inline-size; }
+.day-top { display: flex; align-items: center; gap: 14px; }
+.day-text { flex: 1; min-width: 0; }
+/* A line that may wrap when the window is narrow: the "back to today" link
+   then drops under the date. */
+.day-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 28px; }
+.day-date { font-size: 22px; font-weight: 700; line-height: 28px; letter-spacing: -.3px; color: var(--text); white-space: nowrap; }
+.day-weekday { font-size: 14px; color: var(--text-2); white-space: nowrap; }
+.day-tag { flex: none; height: 20px; line-height: 20px; padding: 0 8px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--primary); background: var(--primary-soft); white-space: nowrap; }
 
-.strip-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.strip { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; }
-.strip .arrow { flex: none; width: 26px; height: 40px; border-radius: 50%; color: var(--text-3); font-size: 18px; line-height: 1; }
-.strip .arrow:hover { background: var(--hover); color: var(--text); }
-.days { flex: 1; display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 2px; }
+.tools { display: flex; align-items: center; gap: 2px; flex: none; }
+
+/* The three lists, as tabs on a rule. */
+.tabs { display: flex; align-items: flex-end; gap: 24px; height: 38px; margin-top: 6px; border-bottom: 1px solid var(--border); }
+.tab { position: relative; height: 100%; padding: 0 2px; font-size: 14px; color: var(--text-3); white-space: nowrap; transition: color .12s; }
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--text); font-weight: 600; }
+.tab::after { content: ""; position: absolute; left: 2px; right: 2px; bottom: -1px; height: 3px; border-radius: 2px 2px 0 0; background: var(--grad); opacity: 0; transition: opacity .15s; }
+.tab.on::after { opacity: 1; }
+.tabs .count { margin-left: auto; padding-bottom: 10px; font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* Narrower: drop what can be spared, a piece at a time. The widths are of
+   this block, which is about 80 pixels narrower than the page; the default
+   window has 619. */
+@container (max-width: 579px) { .day-weekday { display: none; } }
+@container (max-width: 519px) {
+    .tabs { gap: 18px; }
+    .tool.countdown .sub { display: none; }
+}
+@container (max-width: 439px) { .day-tag { display: none; } }
+@container (max-width: 399px) { .tool.focus .label { display: none; } }
+
+.strip { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.days { flex: 1; display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 2px; padding: 4px 2px 0; }
 .days::-webkit-scrollbar { display: none; }
 .day {
-    flex: 1 0 44px;
+    flex: 1 0 40px;
     position: relative;
-    border-radius: 14px;
-    padding: 5px 2px 6px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    color: var(--text-2);
-    min-width: 44px;
+    gap: 2px;
+    padding: 2px 0 0;
+    border-radius: 12px;
+    color: var(--text);
+    min-width: 40px;
 }
-.day:hover { background: var(--hover); }
-.day .weekday { font-size: 11px; line-height: 16px; color: var(--text-3); }
-.day .date { font-size: 15px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.day.today .weekday, .day.today .date { color: var(--primary); }
-.day.selected { background: var(--panel-2); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
-.day.selected .weekday { color: var(--text-2); }
-.day.selected.today .date { color: var(--primary); }
-.day .dot { position: absolute; top: 7px; right: 9px; width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; }
-.day.drop { outline: 2px dashed var(--primary); outline-offset: -2px; }
-.day .rest { font-size: 10px; line-height: 12px; color: var(--danger); text-align: center; }
+.day .weekday { font-size: 11px; line-height: 14px; color: var(--text-3); }
+.day .num { width: 36px; height: 36px; line-height: 36px; border-radius: 50%; text-align: center; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background .12s, box-shadow .12s, color .12s; }
+.day:hover .num { background: var(--hover); }
+/* A day with todos sits on a chip. */
+.day.has .num { background: var(--tile); box-shadow: inset 0 0 0 1px var(--border); }
+.day.has:hover .num { box-shadow: inset 0 0 0 1px var(--border-strong); }
+/* The chosen day wears a ring. */
+.day.selected .num { color: var(--primary); background: var(--tile); box-shadow: inset 0 0 0 2px var(--primary); }
+/* Today is filled. */
+.day.today .num, .day.today:hover .num { color: #fff; background: var(--grad); box-shadow: var(--shadow-grad); }
+/* Under the circle: a day off, or a dot when the day has todos. */
+.day .mark { height: 12px; display: flex; align-items: center; justify-content: center; font-size: 10px; line-height: 12px; }
+.day .mark .pip { width: 5px; height: 5px; border-radius: 50%; background: var(--primary-2); }
+.day .mark .rest { color: var(--danger); }
+.day .mark .work { color: var(--warn); }
+.day.drop { outline: 2px dashed var(--primary); outline-offset: 1px; }
+.strip-nav { flex: none; display: flex; gap: 2px; }
+.icon-btn.flip svg { transform: scaleX(-1); }
 
 /* The field at the top of the list: type a line, press Enter. */
 .quick-add {
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 40px;
-    margin: 10px 16px 8px;
+    gap: 10px;
+    height: 46px;
+    margin: 12px 20px 10px;
     padding: 0 14px;
-    border-radius: var(--r-md);
-    background: var(--panel-2);
+    border-radius: 14px;
+    background: var(--tile);
     border: 1px solid var(--border);
+    box-shadow: var(--shadow-tile);
     cursor: text;
     transition: border-color .12s, box-shadow .12s;
 }
 .quick-add:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--ring-color); }
-.quick-add .glyph { display: inline-flex; color: var(--text-3); }
+.quick-add .glyph { display: inline-flex; color: var(--primary-2); }
 .quick-add .glyph svg { width: 16px; height: 16px; }
 .quick-add input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; }
 .quick-add input::placeholder { color: var(--text-3); }
@@ -309,41 +371,47 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 /* Shown while there is something typed. */
 .quick-add:not(:has(input:placeholder-shown)) .hint { display: inline; }
 
+/* The list has no panel of its own: every todo is a tile on the page. */
 .list-panel {
     flex: 1;
     min-height: 0;
-    margin: 0 16px 16px;
-    border-radius: var(--r-lg);
-    background: var(--panel);
-    border: 1px solid var(--border);
+    margin: 0 18px 12px;
+    padding: 0 2px;
     display: flex;
     flex-direction: column;
     overflow-y: auto;
 }
-.list { flex: none; padding: 6px 0 2px; }
+.list { flex: none; padding: 2px 0 6px; }
 .list-blank { flex: 1 0 16px; }
 .empty { padding: 44px 20px; text-align: center; color: var(--text-3); white-space: pre-line; line-height: 1.8; }
 
 .row {
     display: flex;
     align-items: center;
-    min-height: 42px;
-    margin: 1px 6px;
-    padding: 3px 8px 3px 12px;
+    min-height: 50px;
+    margin: 0 0 8px;
+    padding: 5px 8px 5px 14px;
     position: relative;
-    border-radius: var(--r-md);
+    border-radius: 14px;
+    background: var(--tile);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-tile);
+    transition: border-color .12s, box-shadow .12s, background .12s;
 }
-.row:hover { background: var(--hover); }
-.row.selected, .row.selected:hover { background: var(--primary-soft); }
-.row.child { margin-left: 40px; }
+.row:hover { border-color: var(--border-strong); }
+.row.selected, .row.selected:hover { background: var(--tile-selected); border-color: transparent; box-shadow: 0 0 0 2px var(--primary); }
+/* A child todo is a flatter tile, tucked in under its parent. */
+.row.child { margin-left: 34px; background: var(--tile-2); border-color: transparent; box-shadow: none; }
+.row.child:hover { background: var(--hover); }
 .row.dragging { opacity: .4; }
 /* While dragging, the row itself is the drop target, so the pointer position is measured from its top. */
 .list.dragging .row > * { pointer-events: none; }
-.row.drop-before::before, .row.drop-after::after { content: ""; position: absolute; left: 12px; right: 12px; height: 3px; border-radius: 2px; background: var(--primary); }
-.row.drop-before::before { top: -2px; }
-.row.drop-after::after { bottom: -2px; }
-.row .bar { position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 2px; }
-.row .toggle { flex: none; width: 20px; height: 20px; margin-right: 2px; border-radius: 50%; color: var(--text-3); font-size: 10px; line-height: 20px; text-align: center; }
+/* The drop line lies in the gap between two tiles. */
+.row.drop-before::before, .row.drop-after::after { content: ""; position: absolute; left: 14px; right: 14px; height: 3px; border-radius: 2px; background: var(--grad); }
+.row.drop-before::before { top: -6px; }
+.row.drop-after::after { bottom: -6px; }
+.row .bar { position: absolute; left: 0; top: 13px; bottom: 13px; width: 4px; border-radius: 0 2px 2px 0; }
+.row .toggle { flex: none; width: 20px; height: 20px; margin-right: 2px; border-radius: 6px; color: var(--text-3); font-size: 10px; line-height: 20px; text-align: center; }
 .row .toggle:hover { background: rgba(0,0,0,.06); color: var(--text); }
 .row .toggle.leaf { visibility: hidden; }
 
@@ -359,17 +427,17 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
     align-items: center;
     justify-content: center;
     background: transparent;
-    transition: background .15s, border-color .15s, transform .1s;
+    transition: background .15s, border-color .15s, transform .1s, box-shadow .15s;
 }
 .check:hover { border-color: var(--primary); transform: scale(1.08); }
 .check svg { width: 11px; height: 11px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
-.check.done { background: var(--primary); border-color: var(--primary); }
+.check.done { background: var(--grad); border-color: transparent; box-shadow: var(--shadow-grad); }
 .check.done svg { opacity: 1; }
 .check:not(.done):hover svg { stroke: var(--text-3); opacity: .5; }
 
 .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 7px 0; }
 .title.done { color: var(--text-3); text-decoration: line-through; }
-.title-input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: var(--panel-2); outline: none; box-shadow: 0 0 0 2px var(--primary); }
+.title-input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: var(--panel-3); outline: none; box-shadow: 0 0 0 2px var(--primary); }
 
 .row .meta { display: flex; align-items: center; gap: 6px; flex: none; margin-left: 8px; max-width: 46%; overflow: hidden; }
 .badge { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 999px; background: var(--panel-3); color: var(--text-2); white-space: nowrap; }
@@ -385,15 +453,15 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .inline-add {
     display: flex;
     align-items: center;
-    min-height: 40px;
-    margin: 1px 6px;
-    padding: 0 8px 0 12px;
-    border-radius: var(--r-md);
-    background: var(--panel-2);
+    min-height: 46px;
+    margin: 0 0 8px;
+    padding: 0 8px 0 14px;
+    border-radius: 14px;
+    background: var(--tile);
     border: 1px solid var(--primary);
     box-shadow: 0 0 0 3px var(--ring-color);
 }
-.inline-add.child { margin-left: 40px; }
+.inline-add.child { margin-left: 34px; }
 .inline-add input { flex: 1; min-width: 0; height: 28px; padding: 0 4px; border: 0; background: transparent; outline: none; }
 .inline-add .hint { flex: none; font-size: 11px; color: var(--text-3); padding-left: 10px; white-space: nowrap; }
 
@@ -433,8 +501,6 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 }
 .float-title { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: default; }
 .float-day { font-size: 14px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.float-progress { flex: 0 1 48px; min-width: 16px; height: 4px; border-radius: 2px; background: var(--glass-border); overflow: hidden; }
-.float-progress-fill { height: 100%; border-radius: 2px; background: var(--primary); transition: width .25s; }
 .float-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; flex: none; }
 .chevron { display: inline-flex; transition: transform .2s; }
 .chevron.up { transform: rotate(180deg); }
@@ -443,8 +509,8 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
     display: flex;
     align-items: center;
     min-height: 38px;
-    margin: 2px 6px 0;
-    padding: 2px 6px 2px 10px;
+    margin: 3px 8px 0;
+    padding: 2px 8px 2px 12px;
     position: relative;
     border-radius: var(--r-md);
 }
@@ -463,10 +529,10 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .float-actions { padding: 2px 12px 8px 40px; display: flex; flex-direction: column; gap: 6px; animation: pop .14s ease-out; }
 .float-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 .float-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--glass-border); }
-.float-add { flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--glass-border); border-radius: 999px; background: var(--panel-2); outline: none; font-size: 13px; }
+.float-add { flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--glass-border); border-radius: 12px; background: var(--panel-2); outline: none; font-size: 13px; }
 .float-add:focus { border-color: var(--primary); }
 .float-add::placeholder { color: var(--text-3); }
-.float-foot .pill { height: 28px; padding: 0 10px; flex: none; }
+.float-foot .tool { height: 28px; padding: 0 10px; flex: none; }
 
 /* ---------- overview ---------- */
 
@@ -515,7 +581,8 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .cell.drop { box-shadow: inset 0 0 0 2px var(--primary); background: var(--primary-soft); }
 .cell .top { display: flex; align-items: baseline; gap: 6px; }
 .cell .num { font-size: 16px; font-weight: 600; line-height: 22px; }
-.cell.today .num { color: var(--primary); }
+/* Today wears the gradient here too, as in the week strip. */
+.cell.today .num { width: 24px; height: 24px; line-height: 24px; border-radius: 50%; text-align: center; background: var(--grad); color: #fff; box-shadow: var(--shadow-grad); }
 .cell .sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cell .sub.rest { color: var(--danger); }
 .cell .sub.work { color: var(--warn); }
@@ -535,7 +602,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
     background: var(--panel-2);
 }
 .tick:hover { border-color: var(--primary); }
-.tick.done { background: var(--primary); border-color: var(--primary); }
+.tick.done { background: var(--grad); border-color: transparent; }
 
 /* notes */
 .note { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--glass-border); position: relative; }
@@ -611,7 +678,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .cal-cell.out { opacity: .45; }
 .cal-cell.selected { box-shadow: inset 0 0 0 1.5px var(--primary); }
 .cal-num { font-size: 14px; font-weight: 600; line-height: 22px; }
-.cal-cell.today .cal-num { width: 22px; height: 22px; line-height: 22px; border-radius: 50%; text-align: center; background: var(--primary); color: #fff; }
+.cal-cell.today .cal-num { width: 22px; height: 22px; line-height: 22px; border-radius: 50%; text-align: center; background: var(--grad); color: #fff; box-shadow: var(--shadow-grad); }
 .cal-sub { font-size: 10px; line-height: 14px; color: var(--text-3); white-space: nowrap; }
 .cal-sub.rest { color: var(--danger); }
 .cal-sub.work { color: var(--warn); }
@@ -672,7 +739,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .chart-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
 .chart-col .num { font-size: 12px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .chart-col .bar { width: 56%; max-width: 48px; border-radius: 7px 7px 3px 3px; background: var(--border); }
-.chart-col.has .bar { background: var(--primary); }
+.chart-col.has .bar { background: var(--grad); }
 .chart-col.today .weekday { color: var(--primary); font-weight: 600; }
 .chart-col .weekday { font-size: 12px; line-height: 18px; color: var(--text-2); }
 
@@ -709,7 +776,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px va
 .wizard p { margin: 0; font-size: 13px; line-height: 20px; color: var(--text-2); }
 .wizard-dots { display: flex; gap: 6px; }
 .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--border); transition: width .2s; }
-.dot.on { width: 18px; background: var(--primary); }
+.dot.on { width: 18px; background: var(--grad); }
 .wizard-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--border); }
 .wizard-foot .spacer { flex: 1; }
 .wizard-foot .btn { display: inline-flex; align-items: center; gap: 4px; }

@@ -29,9 +29,14 @@ pub fn MenuFrame(
         div {
             class: "scrim",
             onclick: move |_| onclose.call(()),
+            // A right click closes the menu. The menu key sends a contextmenu
+            // event too, when it is let go, right after the menu opened: that
+            // one has no button, and must not close it again.
             oncontextmenu: move |evt| {
                 evt.prevent_default();
-                onclose.call(());
+                if evt.data().trigger_button() == Some(dioxus::html::input_data::MouseButton::Secondary) {
+                    onclose.call(());
+                }
             },
             // After a click on a line the focus is on it, outside the window's
             // own key handling, so Esc has to be caught here.
