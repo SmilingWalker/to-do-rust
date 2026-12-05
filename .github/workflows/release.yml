@@ -1,0 +1,117 @@
+# Build and pack on GitHub's machines.
+#
+#   a push to main    build and pack, and keep the result as an artifact, so that
+#                     a broken build or packaging shows up before a release
+#   a v* tag          the same, then published as a Release with the files attached
+#   by hand           the first of the two
+#
+# The tag is the version in Cargo.toml with a "v" in front (v0.4.2 for 0.4.2).
+# The release notes are .github/release-notes/<tag>.md; the lines starting with
+# ">" in that file are what the app shows when it finds the update. Without such
+# a file GitHub writes the notes itself.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+# To create the release and upload its files.
+permissions:
+  contents: write
+
+env:
+  INNO_SETUP: 7.1.1
+  # Of innosetup-7.1.1-x64.exe, so that a replaced download is refused.
+  INNO_SETUP_SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+
+jobs:
+  package:
+    name: build and pack
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Check the tag against Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "tag $env:GITHUB_REF_NAME does not match version $version in Cargo.toml"
+          }
+
+      - name: cargo build --release
+        run: cargo build --release
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $name = "innosetup-$env:INNO_SETUP-x64.exe"
+          $tag = "is-" + $env:INNO_SETUP.Replace(".", "_")
+          $file = Join-Path $env:RUNNER_TEMP $name
+          curl.exe -fsSL -o $file "https://github.com/jrsoftware/issrc/releases/download/$tag/$name"
+          if ($LASTEXITCODE -ne 0) { throw "could not download Inno Setup" }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+          if ($hash -ne $env:INNO_SETUP_SHA256) { throw "Inno Setup downloaded with hash $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          $install = Start-Process $file -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the Inno Setup installer exited with $($install.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir "ISCC.exe"))) { throw "no ISCC.exe in $dir" }
+          Add-Content $env:GITHUB_PATH $dir
+
+      - name: Pack
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $arguments = @{ SkipBuild = $true }
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+            $arguments.DownloadUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag"
+            # The quoted lines of the release notes: what the app shows about the update.
+            $notesFile = ".github/release-notes/$tag.md"
+            if (Test-Path $notesFile) {
+              $notes = Get-Content $notesFile -Encoding UTF8 |
+                Where-Object { $_ -match "^> " } | ForEach-Object { $_ -replace "^> ", "" }
+              if ($notes) { $arguments.Notes = $notes -join "`n" }
+            }
+          }
+          & scripts\package.ps1 @arguments
+
+      - name: Keep what was packed
+        uses: actions/upload-artifact@v7
+        with:
+          name: todo-app-win-x64
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/latest.json
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Find the release notes
+        id: notes
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $file = ".github/release-notes/$env:GITHUB_REF_NAME.md"
+          if (Test-Path $file) { "file=$file" >> $env:GITHUB_OUTPUT }
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/latest.json
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          body_path: ${{ steps.notes.outputs.file }}
+          generate_release_notes: ${{ steps.notes.outputs.file == '' }}

@@ -1,8 +1,12 @@
-; Installer for 待办清单, built by scripts\package.ps1 when Inno Setup 6 is installed:
-;   ISCC.exe installer.iss /DVersion=0.1.0
+﻿; Installer for 待办清单, built by scripts\package.ps1 when Inno Setup is installed:
+;   ISCC.exe installer.iss /DVersion=0.4.2
 ; The app is a single exe and keeps its data next to itself (or wherever the
 ; user points it), so the installer only has to put the exe and the license
 ; text somewhere and offer a shortcut.
+;
+; Keep this file UTF-8 with a byte-order mark. Inno Setup reads a file without
+; one in the system code page, and away from a Chinese system the names below
+; turn into bytes it refuses to compile (Inno Setup 7) or into mojibake.
 
 #ifndef Version
   #define Version "0.0.0"
@@ -12,16 +16,20 @@
 AppName=待办清单
 AppVersion={#Version}
 AppPublisher=todo-app
+AppPublisherURL=https://github.com/SmilingWalker/to-do-rust
+AppSupportURL=https://github.com/SmilingWalker/to-do-rust/issues
 DefaultDirName={autopf}\todo-app
 DefaultGroupName=待办清单
 UninstallDisplayIcon={app}\todo-app.exe
+; A 64-bit program: refuse to install it on a system that cannot run it.
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=todo-app-{#Version}-setup
 Compression=lzma2
 SolidCompression=yes
 ; The per-user Run key is all the app needs to start at login.
 PrivilegesRequired=lowest
-ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
 Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"

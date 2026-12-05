@@ -9,6 +9,7 @@
 [![Version](https://img.shields.io/badge/version-0.4.2-0f9e8f)](../../releases)
 [![Portable](https://img.shields.io/badge/%E5%8D%95%E6%96%87%E4%BB%B6-%E7%BB%BF%E8%89%B2%E4%BE%BF%E6%90%BA-1c8fd0)](#下载与运行)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f9e8f.svg)](LICENSE)
+[![CI](https://github.com/SmilingWalker/to-do-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/SmilingWalker/to-do-rust/actions/workflows/ci.yml)
 
 <img src="docs/images/hero.png" alt="待办清单：主窗口、迷你浮窗和天气时钟" width="100%">
 
@@ -20,8 +21,8 @@
 
 ## 下载与运行
 
-- 从 [Releases](../../releases) 下载 `todo-app-<版本>-win-x64.zip`（绿色便携，解压即用，可以放 U 盘）或安装包；还没有 Release 时可以先[从源码构建](#从源码构建)。
-- 需要 Windows 10 及以上，以及 WebView2 运行时（Windows 11 自带；缺少时[从微软下载](https://developer.microsoft.com/microsoft-edge/webview2/)）。
+- 从 [Releases](../../releases) 下载 `todo-app-<版本>-win-x64.zip`（绿色便携，解压即用，可以放 U 盘）或安装包，也可以[从源码构建](#从源码构建)。
+- 需要 64 位的 Windows 10 或更新版本，以及 WebView2 运行时（Windows 11 自带；缺少时[从微软下载](https://developer.microsoft.com/microsoft-edge/webview2/)）。
 - 程序旁边会生成一个 `data\` 目录：待办、设置、日志都在里面，都是可读的 JSON。换电脑时把整个目录拷走即可。
 
 第一次启动是一个四步的使用向导（主题、桌面小部件、开机自启与快捷键、上手提示），以后可以从主菜单的「使用向导」再次打开。
@@ -187,9 +188,11 @@ cargo test --workspace     # todo-core 和 todo-app 的单元测试
 powershell -File scripts\package.ps1
 ```
 
-会先做 release 构建，然后在 `dist\` 里生成 `todo-app-<版本>-win-x64.zip`（exe + README + LICENSE，绿色便携）和 `latest.json`（更新信息文件）。装了 Inno Setup 6 的话再生成一个安装包 `todo-app-<版本>-setup.exe`（开始菜单快捷方式、可选开机自启）。
+会先做 release 构建，然后在 `dist\` 里生成 `todo-app-<版本>-win-x64.zip`（exe + README + LICENSE，绿色便携）、`latest.json`（更新信息文件）和 `SHA256SUMS.txt`（校验和）。装了 Inno Setup（6.3 或更新）的话再生成一个安装包 `todo-app-<版本>-setup.exe`（开始菜单快捷方式、可选开机自启）。
 
-**更新检查**：把 zip 和 `latest.json` 放到任意能下载的地方（对象存储、网盘直链、自己的服务器都行），把 `latest.json` 里的 `url` 改成 zip 的地址；在程序的设置 →「更新」里填上 `latest.json` 的地址即可。启动时（以及主菜单的「检查更新」）会读取它，版本更新就提示去下载。格式：
+**在 GitHub 上打包**：不用在本机装这些。往 `main` 推送代码，GitHub Actions 就会构建并打包一次，产物留在 Actions 页面里；推一个 `v<版本号>` 的标签（要和 `Cargo.toml` 里的版本号一致，比如 `v0.4.2`），则会把 zip、安装包、`latest.json` 和校验和发布成一个新的 Release，说明文字取自 `.github/release-notes/<标签>.md`（工作流是 `.github/workflows/release.yml`）。
+
+**更新检查**：把 zip 和 `latest.json` 放到任意能下载的地方（对象存储、网盘直链、自己的服务器都行），把 `latest.json` 里的 `url` 改成 zip 的地址；在程序的设置 →「更新」里填上 `latest.json` 的地址即可。启动时（以及主菜单的「检查更新」）会读取它，版本更新就提示去下载。用本项目的 Release 时填 `https://github.com/SmilingWalker/to-do-rust/releases/latest/download/latest.json`，它总指向最新的那个 Release。格式：
 
 ```json
 { "version": "0.4.2", "url": "https://example.com/todo-app-0.4.2-win-x64.zip", "notes": "这次更新了什么" }
@@ -202,6 +205,7 @@ crates/
   todo-core/   领域逻辑，不依赖界面：数据模型、存储、重复规则、延期、农历与节假日、天气、导入导出、WebDAV
   todo-app/    桌面端：主窗口、浮窗、月总览、周回顾、便签、日历、天气时钟、设置、向导，托盘 / 快捷键 / Win32
 scripts/      打包脚本（package.ps1）与 Inno Setup 安装脚本
+.github/      GitHub Actions 工作流（CI、云端打包）、议题模板、Release 说明
 docs/         功能梳理（FEATURES.md）与截图（images/）
 ```
 
