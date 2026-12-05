@@ -6,7 +6,7 @@
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows11&logoColor=white)](https://developer.microsoft.com/microsoft-edge/webview2/)
 [![Rust](https://img.shields.io/badge/Rust-Dioxus%200.7%20%C2%B7%20WebView2-DEA584?logo=rust&logoColor=white)](https://dioxuslabs.com/)
-[![Version](https://img.shields.io/badge/version-0.4.1-0f9e8f)](../../releases)
+[![Version](https://img.shields.io/badge/version-0.4.2-0f9e8f)](../../releases)
 [![Portable](https://img.shields.io/badge/%E5%8D%95%E6%96%87%E4%BB%B6-%E7%BB%BF%E8%89%B2%E4%BE%BF%E6%90%BA-1c8fd0)](#下载与运行)
 
 <img src="docs/images/hero.png" alt="待办清单：主窗口、迷你浮窗和天气时钟" width="100%">
