@@ -8,6 +8,7 @@
 [![Rust](https://img.shields.io/badge/Rust-Dioxus%200.7%20%C2%B7%20WebView2-DEA584?logo=rust&logoColor=white)](https://dioxuslabs.com/)
 [![Version](https://img.shields.io/badge/version-0.4.2-0f9e8f)](../../releases)
 [![Portable](https://img.shields.io/badge/%E5%8D%95%E6%96%87%E4%BB%B6-%E7%BB%BF%E8%89%B2%E4%BE%BF%E6%90%BA-1c8fd0)](#下载与运行)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0f9e8f.svg)](LICENSE)
 
 <img src="docs/images/hero.png" alt="待办清单：主窗口、迷你浮窗和天气时钟" width="100%">
 
@@ -186,12 +187,12 @@ cargo test --workspace     # todo-core 和 todo-app 的单元测试
 powershell -File scripts\package.ps1
 ```
 
-会先做 release 构建，然后在 `dist\` 里生成 `todo-app-<版本>-win-x64.zip`（exe + README，绿色便携）和 `latest.json`（更新信息文件）。装了 Inno Setup 6 的话再生成一个安装包 `todo-app-<版本>-setup.exe`（开始菜单快捷方式、可选开机自启）。
+会先做 release 构建，然后在 `dist\` 里生成 `todo-app-<版本>-win-x64.zip`（exe + README + LICENSE，绿色便携）和 `latest.json`（更新信息文件）。装了 Inno Setup 6 的话再生成一个安装包 `todo-app-<版本>-setup.exe`（开始菜单快捷方式、可选开机自启）。
 
 **更新检查**：把 zip 和 `latest.json` 放到任意能下载的地方（对象存储、网盘直链、自己的服务器都行），把 `latest.json` 里的 `url` 改成 zip 的地址；在程序的设置 →「更新」里填上 `latest.json` 的地址即可。启动时（以及主菜单的「检查更新」）会读取它，版本更新就提示去下载。格式：
 
 ```json
-{ "version": "0.4.1", "url": "https://example.com/todo-app-0.4.1-win-x64.zip", "notes": "这次更新了什么" }
+{ "version": "0.4.2", "url": "https://example.com/todo-app-0.4.2-win-x64.zip", "notes": "这次更新了什么" }
 ```
 
 ## 代码结构
@@ -229,6 +230,10 @@ cargo run
 
 - 仅支持 Windows。
 - 直接 `cargo build` 出来的 exe 已经带上了清单和图标，不需要额外的后处理步骤。
+
+## 许可证
+
+[MIT](LICENSE)：可以自由使用、修改、分发（包括商用），只需在分发时保留版权声明和许可声明；软件按「原样」提供，不附带任何担保。
 
 ## 参考与致谢
 

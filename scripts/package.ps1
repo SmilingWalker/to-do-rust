@@ -4,7 +4,7 @@
 #   powershell -File scripts\package.ps1 -SkipBuild   pack what is already built
 #
 # Output in dist\:
-#   todo-app-<version>-win-x64\       the exe and the README (green, portable)
+#   todo-app-<version>-win-x64\       the exe, the README and the LICENSE (green, portable)
 #   todo-app-<version>-win-x64.zip    the same, zipped
 #   latest.json                       the release manifest for the update check
 #   todo-app-<version>-setup.exe      an installer, when Inno Setup is installed
@@ -30,6 +30,8 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
 Copy-Item $exe $stage
 Copy-Item (Join-Path $root "README.md") $stage
+# MIT asks that copies carry the copyright and permission notice.
+Copy-Item (Join-Path $root "LICENSE") $stage
 
 $zip = Join-Path $dist "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
