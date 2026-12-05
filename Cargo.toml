@@ -5,6 +5,7 @@ members = ["crates/todo-core", "crates/todo-app"]
 [workspace.package]
 version = "0.4.2"
 edition = "2021"
+license = "MIT"
 
 [workspace.dependencies]
 todo-core = { path = "crates/todo-core" }

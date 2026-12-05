@@ -1,8 +1,8 @@
 ; Installer for 待办清单, built by scripts\package.ps1 when Inno Setup 6 is installed:
 ;   ISCC.exe installer.iss /DVersion=0.1.0
 ; The app is a single exe and keeps its data next to itself (or wherever the
-; user points it), so the installer only has to put the exe somewhere and
-; offer a shortcut.
+; user points it), so the installer only has to put the exe and the license
+; text somewhere and offer a shortcut.
 
 #ifndef Version
   #define Version "0.0.0"
@@ -33,6 +33,7 @@ Name: "desktopicon"; Description: "在桌面上放一个快捷方式"; GroupDesc
 
 [Files]
 Source: "..\target\release\todo-app.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\待办清单"; Filename: "{app}\todo-app.exe"
