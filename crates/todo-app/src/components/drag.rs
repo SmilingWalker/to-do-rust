@@ -2,10 +2,7 @@
 //!
 //! Starting the system drag on the mouse-down swallows the click that
 //! follows, so a title that should also react to clicks and double-clicks
-//! needs the drag to begin only once the pointer has really moved. The same
-//! goes for resizing from a grip, which also uses a system loop: a quick
-//! click on it must not start one that then waits for a release that already
-//! happened.
+//! needs the drag to begin only once the pointer has really moved.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -36,7 +33,7 @@ pub fn drag_handlers(desktop: DesktopContext) -> DragHandlers {
 
 /// Pressing the element and moving the pointer calls `begin` with the window,
 /// once. A press without a movement, or another button, does nothing.
-pub fn press_handlers(desktop: DesktopContext, begin: Callback<DesktopContext>) -> DragHandlers {
+fn press_handlers(desktop: DesktopContext, begin: Callback<DesktopContext>) -> DragHandlers {
     // Where the left button went down, while it is still just a press.
     let press: Rc<Cell<Option<(f64, f64)>>> = Rc::new(Cell::new(None));
     let (pressed, moved, released) = (press.clone(), press.clone(), press);

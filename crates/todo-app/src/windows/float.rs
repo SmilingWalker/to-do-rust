@@ -8,12 +8,14 @@ use std::time::Duration;
 use chrono::Duration as Days;
 use dioxus::desktop::tao::dpi::PhysicalSize;
 use dioxus::desktop::{use_window, DesktopContext};
+use dioxus::html::input_data::MouseButton;
+use dioxus::html::PointerEvent;
 use dioxus::prelude::*;
 use todo_core::{settings::Layer, Date, Id, Todo};
 
 use crate::{
     components::{
-        drag::{drag_handlers, press_handlers},
+        drag::drag_handlers,
         fields,
         menu::{self, Item, MenuFrame, Separator, Toggle},
         todo_menu::TodoMenu,
@@ -159,12 +161,10 @@ pub fn FloatWindow(app: App) -> Element {
     };
     // Dragging the bar moves the window; a click or a double-click still works.
     let drag = drag_handlers(desktop.clone());
-    // Dragging the corner grip resizes the window, in the system's own loop.
-    let resize = press_handlers(
+    // Dragging the corner grip resizes the window, a step at a time.
+    let mut resizing: Signal<Option<Resize>> = use_signal(|| None);
+    let (on_title, on_chevron, on_add, for_focus, on_fold, on_menu_expand, for_resize) = (
         desktop.clone(),
-        Callback::new(|window| windows::begin_resize(&window)),
-    );
-    let (on_title, on_chevron, on_add, for_focus, on_fold, on_menu_expand) = (
         desktop.clone(),
         desktop.clone(),
         desktop.clone(),
@@ -339,9 +339,11 @@ pub fn FloatWindow(app: App) -> Element {
                 div {
                     class: "float-grip",
                     title: "拖动调整大小",
-                    onmousedown: move |evt| resize.down.call(evt),
-                    onmousemove: move |evt| resize.r#move.call(evt),
-                    onmouseup: move |evt| resize.up.call(evt),
+                    onpointerdown: move |evt| resize_down(resizing, &for_resize, &evt),
+                    onpointermove: move |evt| resize_move(&app, resizing, &evt),
+                    onpointerup: move |_| resizing.set(None),
+                    onpointercancel: move |_| resizing.set(None),
+                    onlostpointercapture: move |_| resizing.set(None),
                 }
             }
         }
@@ -694,6 +696,74 @@ fn set_collapsed(app: &App, desktop: &DesktopContext, collapsed: bool) {
     };
     desktop.set_inner_size(PhysicalSize::new(width, height));
     app.save_settings();
+}
+
+/// A drag of the corner grip that is under way: where on the screen the
+/// pointer went down and how big the window was then (both logical pixels),
+/// and whether the pointer has moved far enough for it to count as a drag.
+#[derive(Clone, Copy, PartialEq)]
+struct Resize {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    started: bool,
+}
+
+/// How far the pointer must move from the grip before the window follows, so
+/// that a click on the grip changes nothing.
+const RESIZE_SLACK: f64 = 4.0;
+
+/// Keep the pointer on the grip, so that it still hears the moves that leave
+/// the window.
+const CAPTURE_GRIP: &str = "document.querySelector('.float-grip')?.setPointerCapture({id})";
+
+/// The pointer went down on the corner grip.
+///
+/// The window is resized from the grip's own pointer events rather than by
+/// the system's sizing loop (`drag_resize_window`): while the WebView holds
+/// the mouse, that loop starts for a drag of the title bar but never for a
+/// drag of the corner.
+fn resize_down(mut resizing: Signal<Option<Resize>>, desktop: &DesktopContext, evt: &PointerEvent) {
+    if evt.data().trigger_button() != Some(MouseButton::Primary) {
+        return;
+    }
+    // Nothing is selected under the pointer while the window follows it.
+    evt.prevent_default();
+    let point = evt.data().screen_coordinates();
+    let scale = desktop.scale_factor();
+    let size = desktop.inner_size();
+    resizing.set(Some(Resize {
+        x: point.x,
+        y: point.y,
+        width: size.width as f64 / scale,
+        height: size.height as f64 / scale,
+        started: false,
+    }));
+    let id = evt.data().pointer_id();
+    spawn(async move {
+        let script = CAPTURE_GRIP.replace("{id}", &id.to_string());
+        let _ = dioxus::document::eval(&script).await;
+    });
+}
+
+/// The pointer moved while the grip holds it: the window takes the size it
+/// had, grown by as much as the pointer moved.
+fn resize_move(app: &App, mut resizing: Signal<Option<Resize>>, evt: &PointerEvent) {
+    let start = *resizing.peek();
+    let Some(mut start) = start else {
+        return;
+    };
+    let point = evt.data().screen_coordinates();
+    let (dx, dy) = (point.x - start.x, point.y - start.y);
+    if !start.started {
+        if dx.abs() + dy.abs() <= RESIZE_SLACK {
+            return;
+        }
+        start.started = true;
+        resizing.set(Some(start));
+    }
+    windows::set_float_size(app, start.width + dx, start.height + dy);
 }
 
 /// How close to a screen edge the window must be to slide out of the way.

@@ -21,7 +21,6 @@ use dioxus::desktop::tao::{
     dpi::{PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
-    window::ResizeDirection,
 };
 use dioxus::desktop::{
     use_window, use_wry_event_handler, Config, DesktopContext, LogicalSize, WindowBuilder,
@@ -170,13 +169,15 @@ pub struct Windows {
     open: HashMap<Kind, DesktopContext>,
     /// Windows whose creation is in flight.
     opening: HashSet<Kind>,
+    /// Windows that are meant to be on screen now.
+    shown: HashSet<Kind>,
 }
 
 impl Windows {
+    /// Whether the window is on screen, or about to be once its page has
+    /// loaded; `false` after it was closed into the tray or hidden.
     pub fn is_shown(&self, kind: Kind) -> bool {
-        self.open
-            .get(&kind)
-            .is_some_and(|window| window.is_visible())
+        self.shown.contains(&kind)
     }
 }
 
@@ -395,6 +396,7 @@ pub fn activate_input(window: &DesktopContext) {
 }
 
 fn present(app: &App, window: &DesktopContext, kind: Kind) {
+    app.env().windows.borrow_mut().shown.insert(kind);
     if kind == Kind::Toast {
         place_toast(app, window);
     }
@@ -410,6 +412,7 @@ fn present(app: &App, window: &DesktopContext, kind: Kind) {
 
 pub fn hide(app: &App, kind: Kind) {
     let window = app.env().windows.borrow().open.get(&kind).cloned();
+    app.env().windows.borrow_mut().shown.remove(&kind);
     if let Some(window) = window {
         window.set_visible(false);
     }
@@ -426,22 +429,29 @@ pub fn toggle(app: &App, kind: Kind) {
 /// Forget a window the user closed (Alt+F4), so it can be opened again.
 pub fn forget(app: &App, kind: Kind) {
     app.env().windows.borrow_mut().open.remove(&kind);
+    app.env().windows.borrow_mut().shown.remove(&kind);
 }
 
 // ----- main window
-
-/// Let the user resize `window` from its bottom-right corner, from a grip in
-/// the page, until the button is released. Call it from the grip's
-/// `onmousedown`, right after the press.
-pub fn begin_resize(window: &DesktopContext) {
-    let _ = window.drag_resize_window(ResizeDirection::SouthEast);
-}
 
 /// Keep the float from being made smaller than its title bar and, when it is
 /// open, a row and the add field.
 pub fn set_float_min_size(app: &App, window: &DesktopContext) {
     let (width, height) = float::min_size(app.settings.peek().widgets.float.collapsed);
     window.set_min_inner_size(Some(LogicalSize::new(width, height)));
+}
+
+/// Make the float this big (logical pixels), but no smaller than its
+/// smallest size. The corner grip calls this as it is dragged.
+pub fn set_float_size(app: &App, width: f64, height: f64) {
+    let (min_width, min_height) = float::min_size(app.settings.peek().widgets.float.collapsed);
+    let Some(window) = app.env().windows.borrow().open.get(&Kind::Float).cloned() else {
+        return;
+    };
+    window.set_inner_size(LogicalSize::new(
+        width.max(min_width),
+        height.max(min_height),
+    ));
 }
 
 pub fn show_main(app: &App) {
@@ -744,9 +754,27 @@ pub fn use_key_forwarding() {
 
 // ----- the root of every secondary window
 
+/// Put a window back on screen once its page has loaded.
+///
+/// The webview layer sets the visibility of every new window when its page is
+/// ready, going by whether the main window was visible when it was created.
+/// After a start at login that stays in the tray, the main window was created
+/// hidden, so each widget is hidden again right after it is shown (and again
+/// whenever its page reloads). This runs after that and undoes it; a window
+/// that was hidden on purpose stays hidden, since [`hide`] forgets it first.
+fn use_shown_again(app: App, kind: Kind) {
+    let desktop = use_window();
+    use_effect(move || {
+        if app.env().windows.borrow().is_shown(kind) {
+            desktop.set_visible(true);
+        }
+    });
+}
+
 #[component]
 pub fn WindowRoot(app: App, kind: Kind) -> Element {
     let dark = app.runtime.read().dark;
+    use_shown_again(app, kind);
     rsx! {
         style { {include_str!("../../assets/style.css")} }
         style { {theme::vars(dark)} }
