@@ -4470,7 +4470,7 @@ dependencies = [
 
 [[package]]
 name = "todo-app"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "arboard",
  "chrono",
@@ -4488,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "todo-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "chinese-lunisolar-calendar",
  "chrono",

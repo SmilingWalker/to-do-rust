@@ -1,5 +1,6 @@
 //! Win32 window helpers for things the web view layer does not expose:
-//! stacking a window under everything else, monitor geometry and focus.
+//! stacking a window under everything else, monitor geometry, focus and the
+//! window border.
 
 use std::{
     collections::HashSet,
@@ -8,6 +9,7 @@ use std::{
 
 use std::sync::LazyLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTONULL,
@@ -421,5 +423,24 @@ pub fn activate(hwnd: HWND) {
         if attached {
             let _ = AttachThreadInput(thread, other, false);
         }
+    }
+}
+
+// ----- the window border
+
+/// Hide the thin border Windows 11 draws around every window that can be
+/// resized. The page draws a rounded card with a transparent margin around
+/// it, so that border shows up as a frame around the card, a little brighter
+/// while the window is active. Call it once a window has been created.
+/// Windows 10 draws no such border and ignores the request.
+pub fn hide_border(hwnd: HWND) {
+    let color = DWMWA_COLOR_NONE as i32;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&color as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
     }
 }

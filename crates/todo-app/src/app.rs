@@ -57,6 +57,7 @@ pub fn root() -> Element {
         app.env().windows.borrow_mut().main = Some(desktop.clone());
         // Closing the window hides it to the tray; quitting goes through the tray or our own button.
         desktop.set_close_behavior(WindowCloseBehaviour::WindowHides);
+        crate::platform::win32::hide_border(windows::hwnd(&desktop));
         app.startup_pass();
         app.backup_daily();
     });
