@@ -1,4 +1,5 @@
-//! The shape of the app icon: a yellow rounded square with a dark check mark.
+//! The shape of the app icon: a rounded square in the app's gradient, teal
+//! into sky blue (as `--grad` in theme.rs), with a white check mark.
 //!
 //! This file is also compiled into `build.rs`, so it must not depend on the
 //! rest of the crate.
@@ -20,12 +21,15 @@ pub fn icon_rgba(size: u32) -> (Vec<u8>, u32, u32) {
                     continue;
                 }
                 if on_check(p) {
-                    r += 58;
-                    g += 46;
-                } else {
                     r += 255;
-                    g += 198;
-                    b += 26;
+                    g += 255;
+                    b += 255;
+                } else {
+                    // From the top-left corner to the bottom-right one.
+                    let t = ((p.0 + p.1) / 2.0).clamp(0.0, 1.0);
+                    r += (15.0 + 13.0 * t) as u32;
+                    g += (158.0 - 15.0 * t) as u32;
+                    b += (143.0 + 65.0 * t) as u32;
                 }
                 hits += 1;
             }
@@ -124,8 +128,16 @@ mod tests {
         let px = |x: usize, y: usize| &buf[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4];
         assert_eq!(px(0, 0)[3], 0, "corner is transparent");
         assert_eq!(px(16, 16)[3], 255, "centre is opaque");
-        assert_eq!(px(14, 23)[0], 58, "the corner of the check mark is dark");
-        assert!(px(6, 6)[0] > 200, "yellow elsewhere");
+        assert_eq!(px(14, 23)[0], 255, "the corner of the check mark is white");
+        let (top_left, bottom_right) = (px(6, 6), px(27, 27));
+        assert!(
+            top_left[0] < 40 && top_left[1] > 140,
+            "teal at the top left"
+        );
+        assert!(
+            bottom_right[2] > 190 && bottom_right[2] > bottom_right[1],
+            "sky blue at the bottom right"
+        );
     }
 
     #[test]

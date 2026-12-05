@@ -90,7 +90,7 @@ pub fn FloatWindow(app: App) -> Element {
     };
 
     // Everything that could be listed; finished and tagged items are then
-    // hidden as the settings say, so the progress bar still counts them.
+    // hidden as the settings say, so the ring still counts them.
     let base: Vec<Todo> = app.with_store(|store| {
         if show_all {
             store
@@ -227,10 +227,14 @@ pub fn FloatWindow(app: App) -> Element {
                     span { class: "float-day", "{heading}" }
                     if collapsed && open_count > 0 { span { class: "badge", "{open_count}" } }
                 }
-                if total > 0 && !collapsed {
-                    div { class: "float-progress", title: "已完成 {done} / {total}",
-                        div { class: "float-progress-fill", style: "width:{progress * 100.0:.0}%" }
+                if total > 0 {
+                    div {
+                        class: "ring mini",
+                        style: "--p:{progress * 100.0:.0}%",
+                        title: "已完成 {done} / {total}",
                     }
+                }
+                if total > 0 && !collapsed {
                     span { class: "float-count", "{done}/{total}" }
                 }
                 button {
@@ -323,7 +327,7 @@ pub fn FloatWindow(app: App) -> Element {
                     }
                     if let Some(left) = left {
                         button {
-                            class: "pill running",
+                            class: "tool running",
                             title: "专注中，点击停止",
                             onclick: move |_| app.stop_pomodoro(),
                             Icon { name: "stop" }

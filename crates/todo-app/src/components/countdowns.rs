@@ -29,7 +29,7 @@ pub fn CountdownPanel(app: App) -> Element {
         div { class: "scrim", onclick: move |_| app.close_panel() }
         div {
             class: "popover",
-            style: "top:64px; right:16px; width:340px",
+            style: "top:104px; right:33px; width:340px",
             onclick: move |evt| evt.stop_propagation(),
             // Keys typed here must not reach the list shortcuts, except Escape,
             // which closes the panel.
